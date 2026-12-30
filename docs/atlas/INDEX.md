@@ -13,6 +13,8 @@
 | 读取、缓存和退化 | `src/data/volumes.py::load_volume`、`Volume.observe`，可选二维缓存见 `src/data/cache.py`。原始复数数据只在 `src/data/kspace.py::truncate` 截频后合成 |
 | 训练预读、几何变换与 GPU 退化 | `src/data/online.py::training_volumes` 预读下一例，`OnlinePolicy.prepare` 处理纯图像变换及设备，`observe` 分层退化、加噪并计算整例尺度。配置在 `ExperimentConfig.train_config`，方向预检在 `src/management/preflight.py::_check_grids` |
 | 输入和 HR 人工核对 | [使用说明](../../configs/README.md#核对进入模型的图像)。`src/training.py::batch_loss` 在模型调用前送出实际图像对，`src/input_preview.py::InputPreview` 独立抽样并写入本地 HTML 和 JSON。核对预览、预读、随机状态和 CUDA 见 `tests/test_online_inputs.py` |
+| 健康监测与损失分解 | [训练诊断](../../configs/README.md#训练诊断)由 `src/config/settings.py::Debug` 开关，`src/experiment.py::fit` 管理轮次。`src/training.py::loss` 传出原始分量，`src/optimization.py::UpdatePolicy.step` 在反缩放后、裁剪前和更新后调用 `src/diagnostics/health.py::HealthMonitor`，独立写入 CSV 和事件日志 |
+| 轮末预测与固定样本 | `src/input_preview.py::PairSampler` 采集实际训练对，`src/evaluation.py::predict` 提供验证预测回调。`src/diagnostics/predictions.py::PredictionMonitor` 以独立随机流选样、恢复本地固定样本、隔离额外前向。`gallery.py` 导出离线页面和拼图。诊断设置与影像不进入快照签名，训练、续训及 AMP 一致性测试见 `tests/test_training_debug.py` |
 | 调整投影、倍率、截频或采样起点 | `src/operators.py::Sampling`，参数顺序为 x、y，张量末两维为 y、x。图像与自定义复数频带共用 `frequency_limit`。评测从权重继承固定截止比例 |
 | JSON 实验入口与参数 | [实验指南](../../configs/README.md)、`main.py::main`。单层继承和路径见 `src/config/loader.py::load_config`，参数定义与训练映射见 `src/config/settings.py::ExperimentConfig`、`Model.spec`。字段变化后用 `python -m src.config.schema` 更新编辑器提示 |
 | 预检、快照与实验表 | `src/management/runner.py::execute` 调用 `preflight.py::check_training` 或原有 `fit`。两者共享 `src/experiment.py::prepare_training`。`src/management/records.py` 管理运行目录、数据清单摘要、最佳验证轮次和 CSV。新旧入口对照见 `tests/test_managed_runs.py` |

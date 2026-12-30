@@ -1,0 +1,19 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "../IP-001/baseline.json",
+  "experiment": {
+    "name": "training_debug",
+    "output_root": "runs/previews",
+    "description": "快速验证训练诊断、逐项损失、固定样本和续训。仅供流程检查。"
+  },
+  "data": { "central_slices": 3 },
+  "model": { "params": { "width": 4, "depth": 1 } },
+  "augmentation": { "flip_x_probability": 0.5, "noise_probability": 0.5 },
+  "training": { "epochs": 3, "batch_size": 2 },
+  "checkpoint": { "save_interval": 1 },
+  "debug": {
+    "input_pairs": 6,
+    "health": { "enabled": true, "interval_steps": 1, "update_interval_steps": 1 },
+    "prediction_preview": { "enabled": true, "train_samples": 6, "val_samples": 3 }
+  }
+}

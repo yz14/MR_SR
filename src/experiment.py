@@ -5,6 +5,7 @@ import math
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
+from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
@@ -16,7 +17,11 @@ from .input_preview import InputPreview
 from .models import build_model
 from .operators import Sampling
 from .optimization import Optimization
+from .paths import local_path
 from .training import TrainConfig, initialize_adaptive, train_epoch
+
+if TYPE_CHECKING:
+    from .config.settings import Debug
 
 
 def _json_ready(value):
@@ -122,6 +127,7 @@ def fit(
     checkpoint: CheckpointPolicy = CheckpointPolicy(),
     prefetch: bool = False,
     preview_pairs: int = 0,
+    debug: "Debug | None" = None,
 ) -> dict:
     if init is not None and checkpoint.resume_from:
         raise ValueError("Cannot both initialize and resume")
@@ -129,6 +135,8 @@ def fit(
     state = TrainingState.create(
         model, rng, details, options or Optimization(), checkpoint, train, val
     )
+    if debug is not None and (debug.health.enabled or debug.prediction_preview.enabled):
+        output = local_path(output, reserve=60)
     output.mkdir(parents=True, exist_ok=True)
     history = state.history
     if config.online != TrainConfig().online and any(
@@ -144,19 +152,62 @@ def fit(
     elapsed = history[-1]["seconds"] if history else 0
     start = perf_counter()
     first_epoch = len(history) + 1
+    health = predictions = None
+    if debug is not None:
+        preview_pairs = preview_pairs or debug.input_pairs
+    if debug is not None and debug.health.enabled:
+        from .diagnostics.health import HealthMonitor
+
+        health = HealthMonitor(output, debug.health)
+    if debug is not None and debug.prediction_preview.enabled:
+        from .diagnostics.predictions import PredictionMonitor
+
+        predictions = PredictionMonitor(
+            output,
+            debug.prediction_preview,
+            config,
+            state.signature,
+            checkpoint.resume_from,
+            first_epoch,
+        )
     for epoch in range(first_epoch, config.epochs + 1):
+        if health is not None:
+            health.begin_epoch(epoch)
         lr = state.optimizer.param_groups[0]["lr"]
         preview = (
             InputPreview(output, preview_pairs, config.seed, epoch, config.dual_only)
             if preview_pairs and epoch == first_epoch
             else None
         )
+        if predictions is not None:
+            predictions.start(epoch, preview)
         stats = train_epoch(
-            model, state.optimizer, train, op, config, rng, state.update, prefetch, preview
+            model,
+            state.optimizer,
+            train,
+            op,
+            config,
+            rng,
+            state.update,
+            prefetch,
+            preview,
+            health,
+            predictions.sampler if predictions else None,
         )
         if options is not None:
             stats["lr"] = lr
-        dev = evaluate(model, val, op, config.batch_size, config.central)
+        if health is not None:
+            health.finish_epoch(stats)
+        dev = evaluate(
+            model,
+            val,
+            op,
+            config.batch_size,
+            config.central,
+            preview=predictions.validation if predictions else None,
+        )
+        if predictions is not None:
+            predictions.finish(model)
         history.append(
             dict(epoch=epoch, **stats, val=dev["mean"], seconds=elapsed + perf_counter() - start)
         )

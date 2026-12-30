@@ -186,6 +186,37 @@ class Augmentation(Section):
     )
 
 
+class Health(Section):
+    enabled: bool = Field(False, description="监测训练梯度、参数、输出和更新")
+    interval_steps: PositiveInt = Field(20, description="每轮首批及每 N 批记录详细统计")
+    module_gradients: bool = Field(True, description="按参数所属模块记录梯度")
+    parameter_updates: bool = Field(True, description="抽查参数相对更新量")
+    update_interval_steps: PositiveInt = Field(
+        100, description="每轮首批及每 N 批抽查更新"
+    )
+    loss_breakdown: bool = Field(True, description="逐任务记录重建与辅助损失")
+
+
+class PredictionPreview(Section):
+    enabled: bool = Field(False, description="使用轮末权重输出训练和验证预测对照")
+    interval_epochs: PositiveInt = Field(1, description="首轮、每 N 轮和末轮生成预览")
+    train_samples: int = Field(6, ge=0, le=64, description="训练样本数，0 关闭此组")
+    val_samples: int = Field(6, ge=0, le=64, description="验证样本数，0 关闭此组")
+    fixed_samples: bool = Field(True, description="跨轮复用同一组样本和实际增强结果")
+    show_error_maps: bool = Field(True, description="同时绘制输入和预测的绝对误差")
+    error_multiplier: float = Field(4.0, gt=0, description="两行误差图的共同放大倍数")
+    save_png: bool = Field(True, description="保存每轮拼图")
+    save_html: bool = Field(True, description="保存离线浏览页及逐列参数")
+
+    @model_validator(mode="after")
+    def check_outputs(self):
+        if self.enabled and not (self.train_samples or self.val_samples):
+            raise ValueError("prediction_preview needs train_samples or val_samples")
+        if self.enabled and not (self.save_png or self.save_html):
+            raise ValueError("prediction_preview needs save_png or save_html")
+        return self
+
+
 class Debug(Section):
     input_pairs: int = Field(
         0,
@@ -193,6 +224,8 @@ class Debug(Section):
         le=64,
         description="首个实际训练轮次随机抽取的模型输入与 HR 对数，0 关闭",
     )
+    health: Health = Field(default_factory=Health)
+    prediction_preview: PredictionPreview = Field(default_factory=PredictionPreview)
 
 
 class Backbone(Section):

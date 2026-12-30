@@ -4,6 +4,7 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import TYPE_CHECKING
 
 import torch
 import torch.nn.functional as F
@@ -11,10 +12,13 @@ from torch import Tensor, nn
 
 from .data.online import OnlinePolicy, add_noise, observe, training_volumes
 from .data.volumes import Case, Volume
-from .input_preview import InputPreview
+from .input_preview import InputPreview, PairSampler
 from .models.common import Prediction, Spacing
 from .operators import Bands, Sampling
 from .optimization import Optimization, UpdatePolicy
+
+if TYPE_CHECKING:
+    from .diagnostics.health import HealthMonitor
 
 
 @dataclass(frozen=True)
@@ -90,22 +94,35 @@ def tasks(op: Sampling, dual_only: bool) -> tuple[Sampling, ...]:
 
 
 def loss(
-    pred: Prediction, ref: Tensor, target: Bands | None, auxiliary: float, op: Sampling
+    pred: Prediction,
+    ref: Tensor,
+    target: Bands | None,
+    auxiliary: float,
+    op: Sampling,
+    details: dict | None = None,
 ) -> Tensor:
     primary = F.l1_loss(pred.image, ref)
+    if details is not None:
+        details["rec"] = primary.detach()
     if target is None or not auxiliary:
         return primary
-    terms = []
+    terms = {}
     if op.sx > 1 and pred.u is not None:
-        terms.append(F.l1_loss(pred.u, target.horizontal))
+        terms["u"] = F.l1_loss(pred.u, target.horizontal)
     if op.sy > 1 and pred.v is not None:
-        terms.append(F.l1_loss(pred.v, target.vertical))
+        terms["v"] = F.l1_loss(pred.v, target.vertical)
     if min(op.sx, op.sy) > 1:
-        candidates = [c for c in (pred.c1, pred.c2) if c is not None]
+        candidates = {k: c for k, c in (("c1", pred.c1), ("c2", pred.c2)) if c is not None}
         if not candidates and pred.corner is not None:
-            candidates = [pred.corner]  # direct three-head control
-        terms.extend(F.l1_loss(c, target.corner) for c in candidates)
-    return primary + auxiliary * torch.stack(terms).mean() if terms else primary
+            candidates = {"corner": pred.corner}  # direct three-head control
+        terms.update((k, F.l1_loss(c, target.corner)) for k, c in candidates.items())
+    if not terms:
+        return primary
+    mean = torch.stack(list(terms.values())).mean()
+    if details is not None:
+        details.update((k, x.detach()) for k, x in terms.items())
+        details["aux"] = mean.detach()
+    return primary + auxiliary * mean
 
 
 def crop_window(
@@ -130,6 +147,7 @@ def batch_loss(
     window: tuple[slice, slice],
     auxiliary: float,
     capture: Callable[[Tensor, Tensor], None] | None = None,
+    health: "HealthMonitor | None" = None,
 ) -> Tensor:
     # Degradation, scaling, lifting and reference bands all use the entire FOV.
     y, x = window
@@ -141,7 +159,17 @@ def batch_loss(
     target = None
     if auxiliary and prediction.u is not None:
         target = Bands(*(band[..., y, x] for band in op.bands(ref)))
-    return loss(prediction, reference, target, auxiliary, op)
+    if health is None:
+        return loss(prediction, reference, target, auxiliary, op)
+    details = {} if health.options.loss_breakdown else None
+    result = loss(prediction, reference, target, auxiliary, op, details)
+    health.observe(op, base, prediction.image, reference, result, details)
+    return result
+
+
+def _capture(samplers, base, reference, **metadata):
+    for sampler in samplers:
+        sampler.capture(base, reference, **metadata)
 
 
 def train_epoch(
@@ -154,6 +182,8 @@ def train_epoch(
     update: UpdatePolicy | None = None,
     prefetch: bool = False,
     preview: InputPreview | None = None,
+    health: "HealthMonitor | None" = None,
+    samples: PairSampler | None = None,
 ) -> dict:
     """One optimizer step includes x-only, y-only and xy for the same reference(s)."""
     device = next(model.parameters()).device
@@ -161,6 +191,9 @@ def train_epoch(
         update = UpdatePolicy(device, Optimization())
     model.train()
     total, count, steps = 0.0, 0, 0
+    samplers = [preview] if preview is not None else []
+    if samples is not None and samples is not preview:
+        samplers.append(samples)
 
     def train_case(i: int, original: Volume) -> None:
         # Scope all device tensors to one case, including the three LR grids.
@@ -188,11 +221,14 @@ def train_epoch(
             optimizer.zero_grad(set_to_none=True)
             rows = batch.to(images.device)
             reference = images[rows]
+            if health is not None:
+                health.begin_step(steps + 1)
             for obs in observations:
                 capture = None
-                if preview is not None:
+                if samplers:
                     capture = partial(
-                        preview.capture,
+                        _capture,
+                        samplers,
                         observation=obs,
                         indices=batch,
                         window=window,
@@ -222,12 +258,16 @@ def train_epoch(
                         # Coil combination is nonlinear. Never supervise fictitious orthogonal bands.
                         config.auxiliary if volume.kspace is None else 0.0,
                         capture,
+                        health,
                     ) / len(operators)
                 if not torch.isfinite(value):
                     raise FloatingPointError("Non-finite reconstruction loss")
                 update.backward(value)
                 total += value.item() * len(batch)
-            update.step(model, optimizer)
+            if health is None:
+                update.step(model, optimizer)
+            else:
+                update.step(model, optimizer, health)
             if preview is not None:
                 preview.publish()
             count += len(batch)

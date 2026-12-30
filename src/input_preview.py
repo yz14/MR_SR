@@ -19,11 +19,11 @@ class Pair:
     info: dict
 
 
-class InputPreview:
+class PairSampler:
     """Sample uniformly within tasks, with balanced coverage when there is room."""
 
-    def __init__(self, output: Path, count: int, seed: int, epoch: int, dual_only: bool):
-        self.output, self.count, self.epoch = output, count, epoch
+    def __init__(self, count: int, seed: int, epoch: int, dual_only: bool):
+        self.count, self.epoch = count, epoch
         self.random = random.Random(f"sr-preview-{seed}-{epoch}")
         self.seen = 0
         self.buckets: dict[str, list[Pair]] = {}
@@ -32,7 +32,6 @@ class InputPreview:
         if not dual_only and count >= 3:
             tasks = self.random.sample(["x", "y", "xy"], 3)
             self.quotas = {task: count // 3 + int(i < count % 3) for i, task in enumerate(tasks)}
-        self.published = 0
 
     @property
     def pairs(self):
@@ -99,6 +98,13 @@ class InputPreview:
                 bucket.append(pair)
             else:
                 bucket[slot] = pair
+
+
+class InputPreview(PairSampler):
+    def __init__(self, output: Path, count: int, seed: int, epoch: int, dual_only: bool):
+        super().__init__(count, seed, epoch, dual_only)
+        self.output = output
+        self.published = 0
 
     def publish(self, *, final=False):
         # Provide an early view even for a long first epoch. Refresh once at capacity

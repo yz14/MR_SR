@@ -120,6 +120,11 @@ const FlowConfig = (() => {
     check(variant,'缺少或不支持 scheduler.name。');
     out.scheduler = section(s,definition(variant.$ref),'scheduler',variant.required);
     const {data,model,checkpoint,optimizer:o,scheduler:lr} = out;
+    const preview = out.debug.prediction_preview;
+    if (preview.enabled) {
+      check(preview.train_samples || preview.val_samples,'轮末预测至少需要一组训练或验证样本。');
+      check(preview.save_png || preview.save_html,'轮末预测至少需要保存 PNG 或 HTML。');
+    }
     check(!!data.datasets.length !== !!data.manifest,'请选择数据集或 CSV 清单。');
     check(new Set(data.datasets.map(d=>d.toLowerCase())).size === data.datasets.length,'data.datasets 有重复的数据集名称。');
     check(!model.init_checkpoint || model.name === 'adaptive','仅 Adaptive 可指定 model.init_checkpoint。');

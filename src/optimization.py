@@ -2,8 +2,12 @@
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import torch
+
+if TYPE_CHECKING:
+    from .diagnostics.health import HealthMonitor
 
 
 @dataclass(frozen=True)
@@ -87,13 +91,24 @@ class UpdatePolicy:
             loss = self.scaler.scale(loss)
         loss.backward()
 
-    def step(self, model, optimizer):
+    def step(self, model, optimizer, health: "HealthMonitor | None" = None):
+        # Inspect the accumulated, unscaled gradient once, before clipping.
+        if self.scaler is not None and (self.clip is not None or health is not None):
+            self.scaler.unscale_(optimizer)
+        if health is not None:
+            health.before_step(model, self.scaler is not None)
+        norm = None
         if self.clip is not None:
-            if self.scaler is not None:
-                self.scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), self.clip)
+            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), self.clip)
+        skipped = False
         if self.scaler is None:
             optimizer.step()
         else:
+            if health is not None:
+                scale = self.scaler.get_scale()
             self.scaler.step(optimizer)
             self.scaler.update()
+            if health is not None:
+                skipped = self.scaler.get_scale() < scale
+        if health is not None:
+            health.after_step(model, optimizer, norm, self.clip, skipped)

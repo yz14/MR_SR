@@ -272,6 +272,12 @@
           "minimum": 0,
           "title": "Input Pairs",
           "type": "integer"
+        },
+        "health": {
+          "$ref": "#/$defs/Health"
+        },
+        "prediction_preview": {
+          "$ref": "#/$defs/PredictionPreview"
         }
       },
       "title": "Debug",
@@ -397,6 +403,51 @@
         }
       },
       "title": "Experiment",
+      "type": "object"
+    },
+    "Health": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "监测训练梯度、参数、输出和更新",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "interval_steps": {
+          "default": 20,
+          "description": "每轮首批及每 N 批记录详细统计",
+          "exclusiveMinimum": 0,
+          "title": "Interval Steps",
+          "type": "integer"
+        },
+        "module_gradients": {
+          "default": true,
+          "description": "按参数所属模块记录梯度",
+          "title": "Module Gradients",
+          "type": "boolean"
+        },
+        "parameter_updates": {
+          "default": true,
+          "description": "抽查参数相对更新量",
+          "title": "Parameter Updates",
+          "type": "boolean"
+        },
+        "update_interval_steps": {
+          "default": 100,
+          "description": "每轮首批及每 N 批抽查更新",
+          "exclusiveMinimum": 0,
+          "title": "Update Interval Steps",
+          "type": "integer"
+        },
+        "loss_breakdown": {
+          "default": true,
+          "description": "逐任务记录重建与辅助损失",
+          "title": "Loss Breakdown",
+          "type": "boolean"
+        }
+      },
+      "title": "Health",
       "type": "object"
     },
     "Loss": {
@@ -550,6 +601,73 @@
         }
       },
       "title": "Plateau",
+      "type": "object"
+    },
+    "PredictionPreview": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "使用轮末权重输出训练和验证预测对照",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "interval_epochs": {
+          "default": 1,
+          "description": "首轮、每 N 轮和末轮生成预览",
+          "exclusiveMinimum": 0,
+          "title": "Interval Epochs",
+          "type": "integer"
+        },
+        "train_samples": {
+          "default": 6,
+          "description": "训练样本数，0 关闭此组",
+          "maximum": 64,
+          "minimum": 0,
+          "title": "Train Samples",
+          "type": "integer"
+        },
+        "val_samples": {
+          "default": 6,
+          "description": "验证样本数，0 关闭此组",
+          "maximum": 64,
+          "minimum": 0,
+          "title": "Val Samples",
+          "type": "integer"
+        },
+        "fixed_samples": {
+          "default": true,
+          "description": "跨轮复用同一组样本和实际增强结果",
+          "title": "Fixed Samples",
+          "type": "boolean"
+        },
+        "show_error_maps": {
+          "default": true,
+          "description": "同时绘制输入和预测的绝对误差",
+          "title": "Show Error Maps",
+          "type": "boolean"
+        },
+        "error_multiplier": {
+          "default": 4.0,
+          "description": "两行误差图的共同放大倍数",
+          "exclusiveMinimum": 0,
+          "title": "Error Multiplier",
+          "type": "number"
+        },
+        "save_png": {
+          "default": true,
+          "description": "保存每轮拼图",
+          "title": "Save Png",
+          "type": "boolean"
+        },
+        "save_html": {
+          "default": true,
+          "description": "保存离线浏览页及逐列参数",
+          "title": "Save Html",
+          "type": "boolean"
+        }
+      },
+      "title": "PredictionPreview",
       "type": "object"
     },
     "Preprocessing": {

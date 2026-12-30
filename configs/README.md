@@ -33,6 +33,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | [baselines/direct.json](baselines/direct.json) | 跨目录继承 IP-001 的数据和训练预算，换用 Direct 模型，仅监督最终图像 |
 | [smoke/ip001.json](smoke/ip001.json) | 每例仅取中央 1 层，训练块 16 × 16，宽度 4、深度 1 |
 | [smoke/input_preview.json](smoke/input_preview.json) | 在 IXI T1 上训练小模型 1 轮。每例取中央 3 层，整图输入，示例强制左右翻转，随机旋转、截频、加噪，输出 6 对图像到 `runs/previews` 下的独立目录 |
+| [smoke/training_debug.json](smoke/training_debug.json) | 在 IXI T1 上训练小模型 3 轮，开启健康监测、损失分解、输入核对、固定 Train / Val 样本和逐轮快照。用于验证诊断流程 |
 
 例如 `configs/IP-001/scale4.json` 只改变倍率及实验标识。
 
@@ -72,7 +73,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | `loss` | 主损失沿用重建 L1，`auxiliary` 为可用分量 L1 均值的权重，0 关闭。真实复数 K 空间的序列仅使用重建损失 |
 | `optimizer`、`scheduler` | 默认 Adam、初始学习率 0.0001、固定学习率。调度器在每轮验证后更新 |
 | `checkpoint` | 默认导出最佳权重并保留最近一轮完整状态。可指定留档间隔与续训来源 |
-| `debug` | `input_pairs` 为预览的输入与真值对数，取 0 到 64 的整数。默认 0 关闭，不导出图像 |
+| `debug` | `input_pairs` 控制首次训练输入核对，取 0 到 64。另有 `health` 和 `prediction_preview` 两个独立开关。三者默认全部关闭 |
 
 ### 核对进入模型的图像
 
@@ -88,6 +89,42 @@ python main.py --config configs/smoke/input_preview.json
 - 列头显示实际任务、倍率、几何变化、截止比例、加噪强度与窗口。例号对应训练清单中的顺序，从 1 开始。层号使用原序列的零基索引。配套 `input_preview.json` 记录步号、间距、LR 和模型输入尺寸、加噪前强度单位下的 σ、归一化尺度和显示范围。
 - 每次启动仅记录首个实际训练轮次，续训从恢复后的第一轮取样。首批结束即可查看，名额填满时更新，轮末刷新为最终随机样本。三任务且名额至少 3 时均分名额，余数随机分配。各任务在遍历中独立随机保留样本，样本不足时只展示实际数量。
 - 抽样使用独立随机数，不重跑增强。只有被选中的图像会额外复制到 CPU。预览会增加同步、编码和写盘耗时，测速时关闭。文件嵌入真实图像，虽未写入患者姓名或源路径，仍需与原始数据同等保管。
+
+### 训练诊断
+
+在现有实验的 `debug` 组内启用以下设置，其他参数可以省略。完整字段见 [IP-001 基线](IP-001/baseline.json)。`--check` 仍只做预检。
+
+```json
+{
+  "debug": {
+    "health": { "enabled": true },
+    "prediction_preview": { "enabled": true }
+  }
+}
+```
+
+**健康监测**输出到本次运行的 `debug/health/`。先看 `epochs.csv` 中的损失、梯度、裁剪比例和跳步次数，再到 `steps.csv` 和 `modules.csv` 定位批次与模块。
+
+| 设置或文件 | 说明 |
+|---|---|
+| `interval_steps` | 默认 20。每轮首批和每 N 批记录详细统计。参数更新抽查和 AMP 跳步也会写入批次表。非有限值检查、全局梯度、裁剪、跳步及损失汇总覆盖所有训练批次 |
+| `module_gradients` | 默认 true。按参数直接所属模块列出 L2 范数、缺失梯度和全零梯度的参数名。硬投影可消除卷积偏置产生的常数响应，单个零梯度不能证明模块失效 |
+| `parameter_updates`、`update_interval_steps` | 默认 true 和 100。每轮首批及每 N 批临时复制可训练参数，计算更新量 L2 范数除以更新前参数 L2 范数加 1e-12。轮均值排除 AMP 跳步。大模型显存紧张时可关闭 |
+| `loss_breakdown` | 默认 true。输出各任务在等权折算前的总损失、重建项、辅助均值和可用分量。按实际批内切片数累积，末批不会被放大 |
+| `warnings.jsonl` | 发现非有限损失、计算图断开、非 AMP 非有限梯度或更新后非有限参数时记录并中止。FP16 溢出交给动态缩放处理。连续 3 次检查发现模块不活跃、零更新、零梯度、输出不变或连续跳步时提示。至少 3 次有效裁剪检查且比例超过 80% 时提示。提醒只供排查，不改变学习率、裁剪或选模 |
+
+梯度统计在一批的所有任务完成反传后读取，FP16 先反缩放，再统计，再裁剪。批次表的 `grad_missing`、`grad_zero`、`grad_nonfinite` 按参数张量计数，轮表为各批计数之和。输出统计使用训练中实际的归一化图像，各任务等权。改善率 `improvement = 1 − prediction_mae / input_mae`，正数表示误差减小，基线误差为零时留空。
+
+以 `loss_xy_c1` 为例，它只统计双轴任务的第一条接力分量。无监督分量留空，包括 RSS 输入、关闭辅助权重和只返回最终图像的模型。`loss_auxiliary` 仅在有辅助目标的任务切片上平均。`loss_auxiliary_weighted` 计入权重并按所有任务切片分摊，有辅助监督时与 `loss_reconstruction` 相加应在浮点误差内还原 `loss_total`。正式训练损失和选模记录仍从 `training.json` 读取。
+
+**轮末预测**输出到 `debug/predictions/`。打开 `index.html` 切换已导出的轮次，也可直接打开 `train/epoch_0001.png` 和 `val/epoch_0001.png`。五行依次为升网格输入底图、轮末预测、HR、输入绝对误差和预测绝对误差。
+
+- `interval_epochs` 默认 1。每次启动的首个实际训练轮次、每 N 轮和最后一轮导出。训练与验证各取最多 6 张，`train_samples` 和 `val_samples` 可分别设为 0 到 64，0 表示关闭该组。启用预览时至少保留一组。
+- `fixed_samples` 默认 true。Train 从首次实际训练中独立抽样，保留真实裁块、噪声、几何、倍率、截止、间距和对应 HR，按轮末权重以 eval 模式和 FP32 重新前向。Val 在有序验证切片上用固定随机流抽样，直接复用本轮验证的输入和预测，无额外验证前向。设为 false 时每个导出轮次重新抽样。
+- `show_error_maps` 默认 true，`error_multiplier` 默认 4。每列灰度范围由输入和 HR 确定，预测沿用该范围，两行误差用相同色阶。图片只用于观察。逐列 PSNR 在显示裁剪之前按归一化切片、单位动态范围计算，不参与选模。
+- `save_png` 和 `save_html` 默认 true，至少开启一个。仅保存 HTML 时图像嵌入各轮页面。每轮的 `epoch_*.json` 保存指标，固定样本的元数据写入 `samples.json`，重新抽样时随各轮 JSON 保存。
+- 续训从原快照所在目录的 `debug/predictions/train_samples.pt` 读取固定训练输入。文件缺失或采样数、训练签名不匹配时会提示并重新留样，`train_source_epoch` 记录实际来源轮次。训练快照和推理权重不包含预览图像。新运行只写本次的诊断记录。
+- 监测可在续训时开关。图像和缓存仅在本地使用，按源影像权限保管。统计、CPU 传输、额外训练样本推理和编码都会增加耗时，性能对比时关闭诊断。
 
 ### 训练增强与读取性能
 

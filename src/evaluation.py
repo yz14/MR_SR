@@ -1,6 +1,7 @@
 """Frozen inference, formal evaluation and a separate, validation-only pilot."""
 
 import hashlib
+from functools import partial
 from time import perf_counter
 
 import torch
@@ -26,6 +27,7 @@ def predict(
     batch_size: int,
     *,
     hard: bool = True,
+    capture=None,
 ) -> Tensor:
     """LR only. Return an HR volume on CPU, in the input intensity units."""
     if low.ndim != 4 or low.size(1) != 1 or not torch.isfinite(low).all():
@@ -35,10 +37,12 @@ def predict(
     device = next(model.parameters()).device if model is not None else low.device
     scale = intensity(low)
     images = []
-    for batch in (low / scale).split(batch_size):
+    for i, batch in enumerate((low / scale).split(batch_size)):
         base = op.lift(batch.to(device))
         output = model(base, op, spacing, hard=hard).image if model is not None else base
         images.append(output.cpu())
+        if capture is not None:
+            capture(i * batch_size, base, images[-1], scale)
     return torch.cat(images) * scale.cpu()
 
 
@@ -51,13 +55,15 @@ def evaluate(
     central: int | None = None,
     *,
     hard: bool = True,
+    preview=None,
 ) -> dict:
     rows = []
-    for case in cases:
+    for index, case in enumerate(cases, 1):
         start = perf_counter()
         volume = load_volume(case, central)
         low = volume.observe(op)
-        output = predict(model, low, op, volume.spacing, batch_size, hard=hard)
+        capture = partial(preview.capture, index, volume, op) if preview is not None else None
+        output = predict(model, low, op, volume.spacing, batch_size, hard=hard, capture=capture)
         elapsed = perf_counter() - start  # CPU transfer above synchronizes the device.
         scale = intensity(low)
         metrics = score(

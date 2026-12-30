@@ -2,10 +2,10 @@
 
 import json
 import math
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..paths import local_path
 from .settings import PROJECT, ExperimentConfig
 
 
@@ -32,23 +32,8 @@ def _finite(text):
     return value
 
 
-def _local_path(path: Path, *, reserve: int = 0) -> Path:
-    """Use extended absolute paths for long Windows runs, including their saved inputs."""
-    resolved = path.resolve()
-    value = str(resolved)
-    if (
-        os.name == "nt"
-        and len(value) + reserve > 250
-        and not value.startswith("\\\\?\\")
-    ):
-        if value.startswith("\\\\"):
-            value = "UNC\\" + value[2:]
-        return Path("\\\\?\\" + value)
-    return resolved
-
-
 def _read(path: Path) -> tuple[dict, bytes]:
-    raw = _local_path(path).read_bytes()
+    raw = local_path(path).read_bytes()
     try:
         obj = json.loads(
             raw.decode("utf-8-sig"),
@@ -115,6 +100,6 @@ def load_config(path: Path, project: Path = PROJECT) -> LoadedConfig:
                 if name == "output_root":
                     reserve = len(cfg.experiment.group) + len(cfg.experiment.name) + 78
                 setattr(
-                    section, name, str(_local_path(project / value, reserve=reserve))
+                    section, name, str(local_path(project / value, reserve=reserve))
                 )
     return LoadedConfig(cfg, raw, base_raw)

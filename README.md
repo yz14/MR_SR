@@ -17,6 +17,8 @@ python main.py --config configs/smoke/ip001.json
 
 人工核对时可将 `debug.input_pairs` 设为 6，或运行 `python main.py --config configs/smoke/input_preview.json`。打开运行目录的 `input_preview.html` 对照模型输入、实际增强和 HR。详见[输入预览与读取加速](configs/README.md#核对进入模型的图像)。预览默认关闭。
 
+要查看梯度、实际参数更新、逐任务损失和轮末预测，运行 `python main.py --config configs/smoke/training_debug.json`。打开运行目录中的 `debug/predictions/index.html` 切换轮次，查看 `debug/health/epochs.csv` 比较各轮统计。两个开关默认关闭，详见[训练诊断](configs/README.md#训练诊断)。
+
 ## 在本机验证
 
 从仓库根目录打开 PowerShell。本机在 `.venv/smoke` 隔离安装了影像读取与转换依赖，未修改 py314 环境。新机器可在目标 Python 环境用 `python -m pip install -r requirements.txt` 安装训练和测试依赖。下载工具另见[公开样本说明](scripts/download/README.md)。

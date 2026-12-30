@@ -81,6 +81,25 @@
     "resume_from": null
   },
   "debug": {
-    "input_pairs": 0
+    "input_pairs": 0,
+    "health": {
+      "enabled": false,
+      "interval_steps": 20,
+      "module_gradients": true,
+      "parameter_updates": true,
+      "update_interval_steps": 100,
+      "loss_breakdown": true
+    },
+    "prediction_preview": {
+      "enabled": false,
+      "interval_epochs": 1,
+      "train_samples": 6,
+      "val_samples": 6,
+      "fixed_samples": true,
+      "show_error_maps": true,
+      "error_multiplier": 4.0,
+      "save_png": true,
+      "save_html": true
+    }
   }
 }

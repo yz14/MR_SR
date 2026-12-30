@@ -64,6 +64,19 @@ test('shipped presets use the same rules as local overlays and resolved JSON', a
   assert.throws(() => view({pairs:65}),/input_pairs/);
 });
 
+test('debug sections accept the training overlay and reject unusable outputs', async () => {
+  const name = 'training_debug.json';
+  const raw = readFileSync(path.join(docs,'../configs/smoke',name),'utf8');
+  const v = await experiment.importFiles([{name,size:raw.length,text:async()=>raw}],plans);
+  assert.equal(v.pairs,6);
+  assert.equal(v.epochs,3);
+  const check = options => config.complete({...catalog.baseline,debug:{prediction_preview:{enabled:true,...options}}});
+  assert.throws(()=>check({train_samples:0,val_samples:0}),/样本/);
+  assert.throws(()=>check({save_png:false,save_html:false}),/PNG/);
+  assert.throws(()=>check({interval_epochs:0}),/interval_epochs/);
+  assert.equal(check({val_samples:0}).debug.prediction_preview.fixed_samples,true);
+});
+
 test('preserve the exact exclusive FFT edge, recompute for patch projection', () => {
   assert.equal(flow.cutoff(200,2,0.14),6);
   assert.equal(flow.cutoff(258,2),64);
