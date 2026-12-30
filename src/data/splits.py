@@ -3,7 +3,7 @@
 Strictly splits by subject_id (never by 2D slice):
 - IXI: groups by subject ID (e.g. IXI002), stratified by scanner site (Guys/HH/IOP).
 - M4Raw V1.6: respects official disjoint subject cohorts (multicoil_train / multicoil_val / multicoil_test).
-- OASIS-1: selects high-SNR averaged PROCESSED/MPRAGE/SUBJ_111/*_sbj_111.img volumes,
+- OASIS-1: selects averaged SUBJ_111 volumes, including the .4dfp.img variant,
   defaulting all subjects to `ood_test` (external clinical evaluation) or optional train/val/test.
 """
 
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Iterable
 
 CSV_FIELDS = ["dataset", "split", "subject_id", "modality", "site", "format", "filepath"]
+OASIS_AVERAGE_SUFFIXES = ("_sbj_111.img", "_sbj_111.4dfp.img")
 
 
 @dataclass(frozen=True)
@@ -184,7 +185,7 @@ def build_oasis1_splits(
     ratios: tuple[float, float, float] = (0.7, 0.15, 0.15),
     seed: int = 42,
 ) -> list[SplitRecord]:
-    """Scan `<data_root>/oasis1` for processed high-SNR `SUBJ_111/*_sbj_111.img` volumes."""
+    """Scan both filename variants of the native-grid SUBJ_111 averages."""
     oasis_dir = data_root / "oasis1"
     if not oasis_dir.exists():
         return []
@@ -194,7 +195,7 @@ def build_oasis1_splits(
         lower = fpath.as_posix().lower()
         if (
             "/processed/mprage/subj_111/" not in lower
-            or not lower.endswith("_sbj_111.img")
+            or not lower.endswith(OASIS_AVERAGE_SUFFIXES)
             or fpath.name.startswith("._")
         ):
             continue

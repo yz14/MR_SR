@@ -20,7 +20,7 @@ NAMES = {"ixi": "IXI", "m4raw": "M4Raw", "oasis1": "OASIS-1"}
 LAYOUTS = {
     "ixi": "{T1,T2,PD}/**/*.nii.gz",
     "m4raw": "multicoil_{train,val,test}/**/*.h5",
-    "oasis1": "**/PROCESSED/MPRAGE/SUBJ_111/*_sbj_111.img (+ .hdr)",
+    "oasis1": "**/PROCESSED/MPRAGE/SUBJ_111/*_sbj_111[.4dfp].img (+ matching .hdr)",
 }
 
 

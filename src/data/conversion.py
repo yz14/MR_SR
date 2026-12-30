@@ -7,12 +7,14 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
+from .splits import OASIS_AVERAGE_SUFFIXES
+
 
 def read_image(path: Path):
     # nib.load converts Windows extended paths to POSIX separators, breaking long paths.
     if str(path).startswith("\\\\?\\") and path.name.endswith(".nii.gz"):
         return nib.Nifti1Image.from_file_map({"image": nib.FileHolder(filename=str(path))})
-    if str(path).startswith("\\\\?\\") and path.name.lower().endswith("_sbj_111.img"):
+    if str(path).startswith("\\\\?\\") and path.name.lower().endswith(OASIS_AVERAGE_SUFFIXES):
         # Match nib.load's reader for OASIS-1 Analyze pairs, including an optional .mat.
         return nib.Spm2AnalyzeImage.from_file_map(
             {

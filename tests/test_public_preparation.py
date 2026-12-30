@@ -160,6 +160,35 @@ def test_empty_or_unextracted_input_and_cross_split_abort_before_writes(workspac
     assert not (workspace / "datasets").exists() and not (workspace / "reports").exists()
 
 
+def test_oasis_4dfp_float_average_keeps_subject_split_and_pixels(workspace):
+    _oasis(workspace, 1)
+    visit = "OAS1_0129_MR1"
+    folder = workspace / "raw/oasis1/disc4" / visit / "PROCESSED/MPRAGE/SUBJ_111"
+    folder.mkdir(parents=True)
+    path = folder / f"{visit}_mpr_n4_fdcanon_sbj_111.4dfp.img"
+    header = path.with_suffix(".hdr")
+    values = np.linspace(0, 3313.125, 24 * 16 * 3, dtype="float32").reshape(24, 16, 3)
+    image = nib.AnalyzeImage(values, np.eye(4))
+    image.to_file_map(
+        {
+            "image": nib.FileHolder(filename=str(path)),
+            "header": nib.FileHolder(filename=str(header)),
+        }
+    )
+    _image(folder / "unrelated.4dfp.img")
+    _image(folder / ("._" + path.name))
+    main([*_args(workspace), "--dry-run"], only="oasis1")
+    assert not (workspace / "datasets").exists()
+    main(_args(workspace), only="oasis1")
+    cases = read_datasets(workspace / "datasets", ["OASIS-1"])
+    assert {case.subject for case in cases} == {"OAS1_0001", "OAS1_0129"}
+    assert len(cases) == 2 and all(case.split == "test" for case in cases)
+    special = next(case for case in cases if case.subject == "OAS1_0129")
+    converted = read_image(special.path)
+    np.testing.assert_array_equal(np.asarray(converted.dataobj), values)
+    np.testing.assert_allclose(converted.affine, read_image(path).affine)
+
+
 def test_missing_analyze_pair_and_explicit_oasis_mode(workspace):
     _oasis(workspace, 1)
     _oasis(workspace, 2)

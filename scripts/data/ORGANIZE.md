@@ -48,7 +48,7 @@ python scripts/data/prepare_oasis1.py
 |---|---|---|
 | `ixi/{T1,T2,PD}/` 下的 `.nii.gz` | `datasets/IXI/imgs/` | 同一受试者的各模态同组。沿用旧建表脚本，优先按医院分层，目标 70% / 15% / 15%，默认种子 42 |
 | `m4raw/multicoil_{train,val,test}/` 下的 `.h5` | `datasets/M4Raw/kspace/` | 沿用来源目录分组，保留原始复数文件。同一受试者跨组时报错 |
-| `oasis1/**/PROCESSED/MPRAGE/SUBJ_111/*_sbj_111.img` 和同名 `.hdr` | `datasets/OASIS-1/imgs/` | 将平均 T1 转为 `.nii.gz`，按 OAS1 受试者 ID 合并多次检查的分组。默认仅作外部测试，写入 `test.txt` 并保留 `source_split=ood_test` |
+| `oasis1/**/PROCESSED/MPRAGE/SUBJ_111/` 下的 `*_sbj_111.img` 或 `*_sbj_111.4dfp.img` 和各自同名的 `.hdr` | `datasets/OASIS-1/imgs/` | 将平均 T1 转为 `.nii.gz`，按 OAS1 受试者 ID 合并多次检查的分组。默认仅作外部测试，写入 `test.txt` 并保留 `source_split=ood_test` |
 
 - 每个数据集同时生成 `meta.json` 和 `splits/{train,valid,test}.txt`。OASIS-1 默认训练与验证清单为空。需要独立三分实验时，使用 `--oasis1-split-mode train_val_test --datasets-root datasets_alternative`，与外部测试版分开。
 - `--dry-run`（也可写 `--check`）只读扫描文件名、已有分组及 OASIS 配对，显示受试者数、序列数、模态和源文件大小。它不解压、不读全量像素，不能证明下载完整。缺模态或分组时会提示。若 M4Raw 只有 ZIP，先解压出上述目录。所选数据集无可用文件或分组冲突时，统一命令在写入前停止。
