@@ -232,6 +232,42 @@ class ModelProbes(Section):
     )
 
 
+class TrainEval(Section):
+    enabled: bool = Field(
+        False, description="轮末按正式验证条件评估固定训练患者，仅用于诊断"
+    )
+    patients: PositiveInt | None = Field(
+        4, description="按种子固定选取至多 N 位训练患者，null 表示全部"
+    )
+    interval_epochs: PositiveInt = Field(1, description="第 1 轮、每 N 轮和末轮测量")
+
+
+class EvaluationLog(Section):
+    baseline: bool = Field(
+        False, description="对全部验证及入选 Train Eval 序列缓存升网格输入的同口径基准"
+    )
+    per_patient: bool = Field(False, description="保留每次评估的逐患者与逐序列指标")
+
+
+class AugmentationStats(Section):
+    save_windows: bool = Field(
+        True, description="另存每层实际窗口、前景比例及各任务噪声参数"
+    )
+    enabled: bool = Field(False, description="按实际训练序列、任务和裁块记录增强分布")
+    low_foreground_fraction: float = Field(
+        0.01, ge=0, le=1, description="低前景窗口的前景像素比例上限"
+    )
+
+
+class Lineage(Section):
+    enabled: bool = Field(
+        False, description="记录续训链、来源权重摘要、配置差异和分段诊断历史"
+    )
+    snapshot_source: bool = Field(
+        False, description="同时归档 main.py 和 src 下的 Python 源码"
+    )
+
+
 class Overfit(Section):
     cases: PositiveInt = Field(1, description="按训练清单顺序取前 N 例")
     slices_per_case: PositiveInt = Field(3, description="每例最多取中央 N 层")
@@ -253,6 +289,10 @@ class Debug(Section):
     health: Health = Field(default_factory=Health)
     prediction_preview: PredictionPreview = Field(default_factory=PredictionPreview)
     model_probes: ModelProbes = Field(default_factory=ModelProbes)
+    train_eval: TrainEval = Field(default_factory=TrainEval)
+    evaluation: EvaluationLog = Field(default_factory=EvaluationLog)
+    augmentation_stats: AugmentationStats = Field(default_factory=AugmentationStats)
+    lineage: Lineage = Field(default_factory=Lineage)
 
 
 class Backbone(Section):
@@ -430,6 +470,9 @@ class ExperimentConfig(Section):
             self.degradation.swap_axes = False
             self.preprocessing.degradation_device = "cpu"
             self.debug.model_probes.enabled = False
+            self.debug.train_eval.enabled = False
+            self.debug.evaluation = EvaluationLog()
+            self.debug.augmentation_stats.enabled = False
             if self.debug.prediction_preview.enabled:
                 if not self.debug.prediction_preview.train_samples:
                     raise ValueError("overfit previews require train_samples")

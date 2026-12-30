@@ -60,6 +60,33 @@
       "title": "Augmentation",
       "type": "object"
     },
+    "AugmentationStats": {
+      "additionalProperties": false,
+      "properties": {
+        "save_windows": {
+          "default": true,
+          "description": "另存每层实际窗口、前景比例及各任务噪声参数",
+          "title": "Save Windows",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": false,
+          "description": "按实际训练序列、任务和裁块记录增强分布",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "low_foreground_fraction": {
+          "default": 0.01,
+          "description": "低前景窗口的前景像素比例上限",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Low Foreground Fraction",
+          "type": "number"
+        }
+      },
+      "title": "AugmentationStats",
+      "type": "object"
+    },
     "Backbone": {
       "additionalProperties": false,
       "properties": {
@@ -281,6 +308,18 @@
         },
         "model_probes": {
           "$ref": "#/$defs/ModelProbes"
+        },
+        "train_eval": {
+          "$ref": "#/$defs/TrainEval"
+        },
+        "evaluation": {
+          "$ref": "#/$defs/EvaluationLog"
+        },
+        "augmentation_stats": {
+          "$ref": "#/$defs/AugmentationStats"
+        },
+        "lineage": {
+          "$ref": "#/$defs/Lineage"
         }
       },
       "title": "Debug",
@@ -367,6 +406,25 @@
         }
       },
       "title": "Degradation",
+      "type": "object"
+    },
+    "EvaluationLog": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline": {
+          "default": false,
+          "description": "对全部验证及入选 Train Eval 序列缓存升网格输入的同口径基准",
+          "title": "Baseline",
+          "type": "boolean"
+        },
+        "per_patient": {
+          "default": false,
+          "description": "保留每次评估的逐患者与逐序列指标",
+          "title": "Per Patient",
+          "type": "boolean"
+        }
+      },
+      "title": "EvaluationLog",
       "type": "object"
     },
     "Experiment": {
@@ -461,6 +519,25 @@
         }
       },
       "title": "Health",
+      "type": "object"
+    },
+    "Lineage": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "记录续训链、来源权重摘要、配置差异和分段诊断历史",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "snapshot_source": {
+          "default": false,
+          "description": "同时归档 main.py 和 src 下的 Python 源码",
+          "title": "Snapshot Source",
+          "type": "boolean"
+        }
+      },
+      "title": "Lineage",
       "type": "object"
     },
     "Loss": {
@@ -852,6 +929,40 @@
         }
       },
       "title": "Step",
+      "type": "object"
+    },
+    "TrainEval": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "轮末按正式验证条件评估固定训练患者，仅用于诊断",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "patients": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 4,
+          "description": "按种子固定选取至多 N 位训练患者，null 表示全部",
+          "title": "Patients"
+        },
+        "interval_epochs": {
+          "default": 1,
+          "description": "第 1 轮、每 N 轮和末轮测量",
+          "exclusiveMinimum": 0,
+          "title": "Interval Epochs",
+          "type": "integer"
+        }
+      },
+      "title": "TrainEval",
       "type": "object"
     },
     "Training": {

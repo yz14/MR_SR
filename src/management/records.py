@@ -39,6 +39,10 @@ def allocate(cfg: ExperimentConfig) -> Path:
             counter += 1
 
 
+def python_sources():
+    return [PROJECT / "main.py", *sorted((PROJECT / "src").rglob("*.py"))]
+
+
 def _environment(device: str) -> dict:
     def git(*args):
         try:
@@ -52,7 +56,7 @@ def _environment(device: str) -> dict:
     changes = git("status", "--porcelain")
     # Include uncommitted Python sources, without saving diffs or local filenames.
     code = hashlib.sha256()
-    for path in [PROJECT / "main.py", *sorted((PROJECT / "src").rglob("*.py"))]:
+    for path in python_sources():
         code.update(path.relative_to(PROJECT).as_posix().encode())
         code.update(hashlib.sha256(path.read_bytes()).digest())
     return {

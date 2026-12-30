@@ -43,6 +43,10 @@ def test_only_fixed_train_samples_with_debug_and_resume(tmp_path, base):
 
     base["debug"] = {
         "input_pairs": 3,
+        "lineage": {"enabled": True},
+        "train_eval": {"enabled": True},
+        "augmentation_stats": {"enabled": True},
+        "evaluation": {"baseline": True, "per_patient": True},
         "health": {"enabled": True, "interval_steps": 1},
         "model_probes": {"enabled": True},
         "prediction_preview": {"enabled": True, "train_samples": 3, "fixed_samples": False},
@@ -58,6 +62,10 @@ def test_only_fixed_train_samples_with_debug_and_resume(tmp_path, base):
         and resolved["degradation"]["random_cutoff"] is None
     )
     assert not resolved["debug"]["model_probes"]["enabled"]
+    assert not resolved["debug"]["train_eval"]["enabled"]
+    assert not resolved["debug"]["augmentation_stats"]["enabled"]
+    assert not any(resolved["debug"]["evaluation"].values())
+    assert not (run / "debug/evaluation").exists()
     assert resolved["debug"]["prediction_preview"]["fixed_samples"]
     assert resolved["debug"]["prediction_preview"]["val_samples"] == 0
     assert read(run / "status.json")["status"] == "completed"
@@ -93,6 +101,14 @@ def test_only_fixed_train_samples_with_debug_and_resume(tmp_path, base):
     base["checkpoint"]["resume_from"] = str(root / "epoch_0002.pt")
     resumed = execute(load(tmp_path, base)) / "overfit"
     same_training(root, resumed)
+    trace = read(resumed.parent / "lineage.json")
+    assert trace["unit"] == "step" and trace["parent"]["linked"]
+    assert [r["step"] for r in rows(resumed.parent / "debug/history/overfit.csv")] == [
+        "0",
+        "2",
+        "4",
+        "5",
+    ]
     assert rows(resumed / "metrics.csv") == metrics[1:]
     assert read(resumed / "summary.json") == dict(summary, resumed_step=2)
     for name in ("samples.json", "train/step_0005.png", "step_0005.json"):

@@ -12,6 +12,7 @@
   "training": { "tasks": ["xy"], "batch_size": 3 },
   "optimizer": { "lr": 0.001 },
   "debug": {
+    "lineage": { "enabled": true },
     "health": { "enabled": true, "interval_steps": 10, "update_interval_steps": 25 },
     "prediction_preview": { "enabled": true, "train_samples": 3, "val_samples": 0 }
   }

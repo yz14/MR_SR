@@ -55,6 +55,10 @@ def test_exact_training_resume_and_fixed_images(tmp_path, base, device, precisio
     assert not (plain / "debug").exists()
     base["debug"] = {
         "input_pairs": 6,
+        "train_eval": {"enabled": True},
+        "evaluation": {"baseline": True, "per_patient": True},
+        "augmentation_stats": {"enabled": True},
+        "lineage": {"enabled": True},
         "model_probes": {"enabled": True, "interval_epochs": 1, "samples": 1},
         "health": {"enabled": True, "interval_steps": 1},
         "prediction_preview": {"enabled": True, "train_samples": 6, "val_samples": 1},
@@ -64,6 +68,18 @@ def test_exact_training_resume_and_fixed_images(tmp_path, base, device, precisio
     base["checkpoint"]["resume_from"] = str(run / "epoch_0001.pt")
     restarted = execute(load(tmp_path, base))
     same_training(run, restarted)
+    for folder in ("evaluation", "augmentation"):
+        for filename in (
+            ("sequences.csv", "summary.csv")
+            if folder == "evaluation"
+            else ("sequences.csv", "windows.csv", "epochs.csv")
+        ):
+            full = rows(run / "debug" / folder / filename)
+            segment = rows(restarted / "debug" / folder / filename)
+            assert segment and segment == [
+                item for item in full if item["epoch"] == "2"
+            ]
+    assert read(restarted / "lineage.json")["parent"]["linked"]
     root = run / "debug" / "predictions"
     resume = restarted / "debug" / "predictions"
     a, b = read(root / "samples.json"), read(resume / "samples.json")
@@ -175,6 +191,9 @@ def test_kspace_no_auxiliary_and_exact_preview(tmp_path, base):
         cases.append(Case(split, split, "T1", path, "kspace", kspace_path=path))
     base["debug"] = {
         "health": {"enabled": True},
+        "train_eval": {"enabled": True},
+        "evaluation": {"baseline": True, "per_patient": True},
+        "augmentation_stats": {"enabled": True},
         "model_probes": {"enabled": True},
         "prediction_preview": {"enabled": True},
     }
@@ -207,6 +226,12 @@ def test_kspace_no_auxiliary_and_exact_preview(tmp_path, base):
     assert read(root / "epoch_0001.json")["val"][0]["prediction_mae"] == expected
     (item,) = rows(run / "debug/probes/metrics.csv")
     assert item["source"] == "kspace" and item["corner_rms"] and item["xy_rmse"]
+    for sample in rows(run / "debug/evaluation/sequences.csv"):
+        assert sample["source"] == "kspace" and sample["base_mae"]
+        assert sample["corner_rmse"] == sample["base_known_rmse"] == ""
+        assert float(sample["cutoff"]) == 0.9
+    for sample in rows(run / "debug/augmentation/sequences.csv"):
+        assert sample["source"] == "kspace" and sample["rotate90"] == "0"
     assert item["constraint_rms"] == item["target_u_rms"] == item["corner_rmse"] == ""
     assert float(item["sr_rmse"]) == pytest.approx(
         float((pred - volume.images / factor).square().mean().sqrt())

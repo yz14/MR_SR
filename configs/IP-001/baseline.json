@@ -112,6 +112,24 @@
       "enabled": false,
       "interval_epochs": 5,
       "samples": 6
+    },
+    "train_eval": {
+      "enabled": false,
+      "patients": 4,
+      "interval_epochs": 1
+    },
+    "evaluation": {
+      "baseline": false,
+      "per_patient": false
+    },
+    "augmentation_stats": {
+      "enabled": false,
+      "save_windows": true,
+      "low_foreground_fraction": 0.01
+    },
+    "lineage": {
+      "enabled": false,
+      "snapshot_source": false
     }
   }
 }

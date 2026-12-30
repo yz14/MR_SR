@@ -29,6 +29,7 @@ def predict(
     hard: bool = True,
     capture=None,
     probe=None,
+    lifted=None,
 ) -> Tensor:
     """LR only. Return an HR volume on CPU, in the input intensity units."""
     if low.ndim != 4 or low.size(1) != 1 or not torch.isfinite(low).all():
@@ -40,6 +41,9 @@ def predict(
     images = []
     for i, batch in enumerate((low / scale).split(batch_size)):
         base = op.lift(batch.to(device))
+        if lifted is not None:
+            start = i * batch_size
+            lifted[start : start + len(base)].copy_(base)
         if model is None:
             output = base
         else:
@@ -65,6 +69,7 @@ def evaluate(
     hard: bool = True,
     preview=None,
     probes=None,
+    audit=None,
 ) -> dict:
     if probes is not None and (
         model is None or not hard or op.family == "M" or any(c.split != "val" for c in cases)
@@ -74,19 +79,32 @@ def evaluate(
     for index, case in enumerate(cases, 1):
         start = perf_counter()
         volume = load_volume(case, central)
+        if audit is not None and audit.skip(index, case, volume, op):
+            continue
         low = volume.observe(op)
+        lifted = (
+            torch.empty_like(volume.images, device="cpu")
+            if audit is not None and audit.needs_input(index)
+            else None
+        )
         capture = partial(preview.capture, index, volume, op) if preview is not None else None
         probe = partial(probes.capture, index, volume, op) if probes is not None else None
         output = predict(
-            model, low, op, volume.spacing, batch_size, hard=hard, capture=capture, probe=probe
+            model,
+            low,
+            op,
+            volume.spacing,
+            batch_size,
+            hard=hard,
+            capture=capture,
+            probe=probe,
+            lifted=lifted,
         )
         elapsed = perf_counter() - start  # CPU transfer above synchronizes the device.
         scale = intensity(low)
-        metrics = score(
-            output / scale,
-            volume.images / scale,
-            Sampling("M", op.sx, op.sy) if volume.kspace is not None else op,
-        )
+        pred, ref = output / scale, volume.images / scale
+        metric_op = Sampling("M", op.sx, op.sy) if volume.kspace is not None else op
+        metrics = score(pred, ref, metric_op)
         reference_id = hashlib.sha256(volume.images.numpy()).hexdigest()
         rows.append(
             {
@@ -100,6 +118,13 @@ def evaluate(
                 "lr_scale": scale.item(),
             }
         )
+        if audit is not None:
+            audit.record(index, case, rows[-1], pred, ref, op, metric_op, lifted, scale)
+        del lifted, pred, ref
+    if audit is not None:
+        audit.finish()
+        if not rows:
+            return {}
     return summarize(rows)
 
 

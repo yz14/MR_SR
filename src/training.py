@@ -18,6 +18,7 @@ from .operators import Bands, Sampling
 from .optimization import Optimization, UpdatePolicy
 
 if TYPE_CHECKING:
+    from .diagnostics.augmentation import AugmentationMonitor
     from .diagnostics.health import HealthMonitor
 
 
@@ -184,6 +185,7 @@ def train_epoch(
     preview: InputPreview | None = None,
     health: "HealthMonitor | None" = None,
     samples: PairSampler | None = None,
+    augmentation: "AugmentationMonitor | None" = None,
 ) -> dict:
     """One optimizer step includes x-only, y-only and xy for the same reference(s)."""
     device = next(model.parameters()).device
@@ -194,6 +196,8 @@ def train_epoch(
     samplers = [preview] if preview is not None else []
     if samples is not None and samples is not preview:
         samplers.append(samples)
+    if augmentation is not None:
+        samplers.append(augmentation)
 
     def train_case(i: int, original: Volume) -> None:
         # Scope all device tensors to one case, including the three LR grids.
@@ -215,6 +219,8 @@ def train_epoch(
             for task in operators
         ]
 
+        if augmentation is not None:
+            augmentation.begin_case(i + 1, cases[i], volume, geometry, selected, observations)
         indices = torch.randperm(len(images), generator=rng)
         for batch in indices.split(config.batch_size):
             window = crop_window(images, selected, config.patch, rng)
@@ -272,6 +278,8 @@ def train_epoch(
                 preview.publish()
             count += len(batch)
             steps += 1
+        if augmentation is not None:
+            augmentation.finish_case()
 
     order = torch.randperm(len(cases), generator=rng).tolist()
     for index, clean in training_volumes(cases, order, config.central, prefetch):

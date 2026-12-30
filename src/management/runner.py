@@ -72,8 +72,13 @@ def _execute(loaded: LoadedConfig, *, check: bool) -> Path | None:
     ):
         try:
             snapshot(run, loaded, cases)
+            trace = None
+            if cfg.debug.lineage.enabled:
+                from .lineage import RunLineage
+
+                trace = RunLineage(run, cfg)
             if overfit:
-                metrics = run_overfit(cfg, cases, run)
+                metrics = run_overfit(cfg, cases, run, trace=trace)
                 state["status"] = "completed"
                 return run
             init = (
@@ -92,6 +97,7 @@ def _execute(loaded: LoadedConfig, *, check: bool) -> Path | None:
                 cfg.data.prefetch,
                 cfg.debug.input_pairs,
                 cfg.debug,
+                trace,
             )
             metrics = epoch_report(run, cfg.optimizer.lr)
             state["status"] = "completed"

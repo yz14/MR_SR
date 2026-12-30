@@ -13,6 +13,10 @@
   "checkpoint": { "save_interval": 1 },
   "debug": {
     "input_pairs": 6,
+    "train_eval": { "enabled": true },
+    "evaluation": { "baseline": true, "per_patient": true },
+    "augmentation_stats": { "enabled": true },
+    "lineage": { "enabled": true },
     "model_probes": { "enabled": true, "interval_epochs": 1, "samples": 3 },
     "health": { "enabled": true, "interval_steps": 1, "update_interval_steps": 1 },
     "prediction_preview": { "enabled": true, "train_samples": 6, "val_samples": 3 }

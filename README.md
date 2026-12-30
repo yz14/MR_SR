@@ -19,6 +19,8 @@ python main.py --config configs/smoke/ip001.json
 
 要查看梯度、参数更新、逐任务损失、轮末预测和模型探针，运行 `python main.py --config configs/smoke/training_debug.json`。在运行目录打开 `debug/predictions/index.html` 切换轮次，查看 `debug/health/epochs.csv` 和 `debug/probes/summary.csv` 对照训练健康与接力增益。诊断默认关闭，详见[训练诊断](configs/README.md#训练诊断)。
 
+需要同时比较训练集、验证集和输入底图时，运行 `python main.py --config configs/IP-001/standard.json`。该配置继承完整基线，保持训练参数和选模方式。先看 `debug/evaluation/summary.csv` 的患者平均指标，再对照 `debug/augmentation/epochs.csv` 的实际增强分布。续训关联见 `lineage.json`。小模型 `training_debug.json` 也可体验这些功能。详见[同口径评估与患者记录](configs/README.md#同口径评估与患者记录)。
+
 要检查模型能否学会固定的训练样本，运行 `python main.py --config configs/smoke/overfit.json`。查看 `overfit/summary.json` 中的损失降幅和相对底图的 MAE 改善，再打开 `overfit/predictions/index.html` 比较第 0 步与第 250 步。该模式仅使用训练影像，结果与正式验证和实验汇总隔离。详见[固定小样本过拟合](configs/README.md#固定小样本过拟合)。
 
 ## 在本机验证

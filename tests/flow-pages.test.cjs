@@ -84,6 +84,16 @@ test('do not project an overfit-only experiment as a validation workflow', async
   await assert.rejects(experiment.importFiles([{name,size:raw.length,text:async()=>raw}],plans),/overfit\/summary/);
 });
 
+test('standard diagnostics overlay keeps the baseline model and training geometry', async () => {
+  const name = 'standard.json';
+  const raw = readFileSync(path.join(docs,'../configs/IP-001',name),'utf8');
+  const v = await experiment.importFiles([{name,size:raw.length,text:async()=>raw}],plans);
+  for (const key of ['model','width','depth','scale','patch','batch','epochs'])
+    assert.equal(v[key],baseline[key]);
+  assert.throws(()=>config.complete({...catalog.baseline,debug:{train_eval:{patients:0}}}),/patients/);
+  assert.throws(()=>config.complete({...catalog.baseline,debug:{evaluation:{baseline:1}}}),/baseline/);
+});
+
 test('preserve the exact exclusive FFT edge, recompute for patch projection', () => {
   assert.equal(flow.cutoff(200,2,0.14),6);
   assert.equal(flow.cutoff(258,2),64);

@@ -50,6 +50,15 @@ def test_shipped_examples_and_schema():
     assert base.runtime.precision() == "fp32" and not base.runtime.deterministic
     assert base.optimization().scheduler == {"name": "none"}
     assert base.train_config() == TrainConfig(patch=64, noise_max=0.01)
+    standard = load_config(root / "IP-001/standard.json").settings
+    assert standard.train_config() == base.train_config()
+    assert standard.optimization() == base.optimization()
+    assert standard.model == base.model and standard.checkpoint == base.checkpoint
+    for key in ("train_eval", "augmentation_stats", "lineage"):
+        assert not getattr(base.debug, key).enabled
+        assert getattr(standard.debug, key).enabled
+    assert not any(base.debug.evaluation.model_dump().values())
+    assert all(standard.debug.evaluation.model_dump().values())
     assert base.model.spec() == {"name": "ip001", "width": 32, "depth": 4}
     assert (
         load_config(root / "IP-001/no_noise.json").settings.augmentation.noise_max == 0

@@ -164,7 +164,7 @@ def _record(root, step, metrics, model, pairs, options):
     )
 
 
-def run_overfit(cfg, cases, output: Path | None):
+def run_overfit(cfg, cases, output: Path | None, *, trace=None):
     """An isolated diagnostic with its own checkpoint signature, never a validation run."""
     opts, debug = cfg.overfit, cfg.debug
     config = cfg.train_config()
@@ -188,6 +188,8 @@ def run_overfit(cfg, cases, output: Path | None):
         return None
 
     output = local_path(output, reserve=70)
+    if trace is not None:
+        trace.start(len(state.history))
     root = output / "overfit"
     root.mkdir(parents=True, exist_ok=True)
     samplers = []
@@ -228,9 +230,12 @@ def run_overfit(cfg, cases, output: Path | None):
         due = step % opts.interval_steps == 0 or step == opts.steps
         if due:
             _record(root, step, measured, model, pairs, preview)
-        state.advance(
-            step, root, replace(policy, save_last=policy.save_last and due), measured["loss"]
-        )
+        step_policy = replace(policy, save_last=policy.save_last and due)
+        state.advance(step, root, step_policy, measured["loss"])
+        if trace is not None and (
+            due or (policy.save_interval and step % policy.save_interval == 0)
+        ):
+            trace.advance(step, root, step_policy)
     steps = opts.steps - initial_step
     slices = sum(len(b.ref) for b in batches if min(b.op.sx, b.op.sy) > 1)
     if monitor:
@@ -250,5 +255,7 @@ def run_overfit(cfg, cases, output: Path | None):
         best_step=details["best_epoch"],
     )
     write_report(root / "summary.json", summary)
+    if trace is not None:
+        trace.finish()
     print("Overfit results:", root, flush=True)
     return {k: summary[k] for k in ("steps", "best_step", "loss_reduction", "beats_input")}

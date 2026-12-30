@@ -1,0 +1,17 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "baseline.json",
+  "experiment": {
+    "name": "standard",
+    "description": "沿用 IP-001 基线的训练参数，开启训练诊断、患者对照、增强统计和续训溯源。"
+  },
+  "debug": {
+    "health": { "enabled": true },
+    "prediction_preview": { "enabled": true },
+    "model_probes": { "enabled": true },
+    "train_eval": { "enabled": true },
+    "evaluation": { "baseline": true, "per_patient": true },
+    "augmentation_stats": { "enabled": true },
+    "lineage": { "enabled": true, "snapshot_source": true }
+  }
+}

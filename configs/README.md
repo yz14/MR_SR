@@ -26,6 +26,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | 配置 | 用途 |
 |---|---|
 | [IP-001/baseline.json](IP-001/baseline.json) | 完整示例。IXI T1，F 双轴 ×2，原始面内尺寸，64 × 64 训练窗口，默认宽度 32、深度 4，CPU 运行 1 个 epoch |
+| [IP-001/standard.json](IP-001/standard.json) | 沿用完整基线的模型、训练预算和选模规则，打开训练健康、预测图、探针、Train Eval、底图对照、患者明细、增强统计和续训溯源。保留一份 Python 源码快照 |
 | [IP-001/no_auxiliary.json](IP-001/no_auxiliary.json) | 沿用基准设置，关闭分量辅助损失 |
 | [IP-001/no_noise.json](IP-001/no_noise.json) | 沿用基准设置，关闭 LR 训练噪声 |
 | [IP-001/scale4.json](IP-001/scale4.json) | 固定双轴 ×4 |
@@ -33,7 +34,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | [baselines/direct.json](baselines/direct.json) | 跨目录继承 IP-001 的数据和训练预算，换用 Direct 模型，仅监督最终图像 |
 | [smoke/ip001.json](smoke/ip001.json) | 每例仅取中央 1 层，训练块 16 × 16，宽度 4、深度 1 |
 | [smoke/input_preview.json](smoke/input_preview.json) | 在 IXI T1 上训练小模型 1 轮。每例取中央 3 层，整图输入，示例强制左右翻转，随机旋转、截频、加噪，输出 6 对图像到 `runs/previews` 下的独立目录 |
-| [smoke/training_debug.json](smoke/training_debug.json) | 在 IXI T1 上训练小模型 3 轮，开启健康监测、损失分解、输入核对、固定 Train / Val 样本、模型探针和逐轮快照。用于验证诊断流程 |
+| [smoke/training_debug.json](smoke/training_debug.json) | 在 IXI T1 上训练小模型 3 轮，开启健康监测、损失分解、输入核对、固定 Train / Val 样本、模型探针、逐轮快照、同口径评估、增强统计和续训溯源。用于验证诊断流程 |
 | [smoke/overfit.json](smoke/overfit.json) | 单独用 IXI T1 的 1 个训练序列、中央 3 层和固定 64 × 64 窗口跑 250 步，检查 IP-001 是否能学会同一小组输入 |
 
 例如 `configs/IP-001/scale4.json` 只改变倍率及实验标识。
@@ -74,7 +75,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | `loss` | 主损失沿用重建 L1，`auxiliary` 为可用分量 L1 均值的权重，0 关闭。真实复数 K 空间的序列仅使用重建损失 |
 | `optimizer`、`scheduler` | 默认 Adam、初始学习率 0.0001、固定学习率。调度器在每轮验证后更新 |
 | `checkpoint` | 默认导出最佳权重并保留最近一轮完整状态。可指定留档间隔与续训来源 |
-| `debug` | `input_pairs` 控制首次训练输入核对，取 0 到 64。`health`、`prediction_preview` 和 `model_probes` 分别控制健康监测、预测图和模型探针。默认全部关闭 |
+| `debug` | `input_pairs` 控制首次训练输入核对，取 0 到 64。`health`、`prediction_preview` 和 `model_probes` 分别控制健康监测、预测图和模型探针。`train_eval`、`evaluation`、`augmentation_stats`、`lineage` 见下文。各项诊断默认关闭 |
 | `overfit` | 仅 `experiment.mode` 为 `overfit` 时生效。`cases`、`slices_per_case`、`steps`、`interval_steps` 分别控制序列数、每例中央层数、总更新步数和输出间隔 |
 
 ### 核对进入模型的图像
@@ -143,6 +144,63 @@ python main.py --config configs/smoke/input_preview.json
 | 两路是否存在差异？ | `path_difference_rms` 衡量 c1 与 c2 的距离，`weight_mean`、`weight_std` 描述 c1 权重。等权版本应为 0.5 和 0。单路模型的缺失分支留空 |
 | 硬投影是否保持已知频带？ | `constraint_rms` 是对 SR − 底图施加已知子空间投影后的 RMS。线性 F 或 B 整图应接近 0。复数 K 空间经 RSS 合成后无对应线性真值，约束、真值分量和分量误差留空，仍可查看预测分量幅度和图像误差 |
 
+### 同口径评估与患者记录
+
+直接使用 [standard.json](IP-001/standard.json) 可以启用常规诊断。这个配置只依赖 [baseline.json](IP-001/baseline.json)，保留基线的训练轮数、学习率、模型参数与留档策略。在自己的实验上也可以只加所需字段。以下命令先预检完整模型，再用小模型验证输出。
+
+```powershell
+python main.py --config configs/IP-001/standard.json --check
+python main.py --config configs/smoke/training_debug.json
+```
+
+```json
+{
+  "debug": {
+    "train_eval": { "enabled": true, "patients": 4, "interval_epochs": 1 },
+    "evaluation": { "baseline": true, "per_patient": true },
+    "augmentation_stats": { "enabled": true, "save_windows": true, "low_foreground_fraction": 0.01 },
+    "lineage": { "enabled": true, "snapshot_source": true }
+  }
+}
+```
+
+**先读 `debug/evaluation/summary.csv`**。同一轮的 `train_eval` 与 `val` 使用相同的固定倍率和截止、归一化、整图输入、FP32 轮末权重及评价函数。都遵循 `data.central_slices`。只用正式验证的患者平均前景 NRMSE 选模及驱动 Plateau，诊断不改变原有 `training.json` 与 `validation.json` 的统计方式。
+
+- `train_eval.enabled` 开启额外的训练集评估。按实验种子与患者标识摘要稳定排序，选前 `patients` 位，默认至多 4 位，设为 `null` 选全部。入选患者的各序列都参加，名单写入 `train_selection.csv`。第 1 轮、每隔 `interval_epochs` 轮及最后一轮执行。无翻转、旋转、噪声、随机倍率或裁块。与轮末训练预览不同，后者使用真实增强后的输入。仅训练序列可能遇到固定网格不兼容、SSIM 尺寸不足、无前景等情况，跳过的原因写入 `excluded.csv`。整组不可评估时不伪造分数。
+- `evaluation.baseline` 记录所有验证序列及已开启的 Train Eval 序列的实际升网格输入。每个运行段在首次评估时，直接从模型前向输入取底图，只缓存指标和输入标识。后续轮次核对参考图、LR 摘要及网格。逐序列基准在 `baseline.csv`。模型预测复用正常验证结果，无额外验证前向。
+- `evaluation.per_patient` 保留每轮 `patients.csv` 和 `sequences.csv`。同一患者内先对序列求平均，再给每位患者相同权重。用 `epoch`、`split` 和 `subject` 关联两表。序列表还记录数据集、模态、数据来源、序号、实际使用层数、起始层、网格、spacing、倍率、截止、归一化尺度和图像摘要。患者标识采用与正式评估一致的摘要，数据文件名不会写入新表。
+- 三个开关可以单独使用。任一开启均保留正式验证汇总。验证覆盖全部验证序列，与 `model_probes.samples` 无关。Train Eval 抽样范围由患者数决定，不涉及测试集。
+
+| 指标列 | 解释 |
+|---|---|
+| `fg_nrmse`、`psnr_db`、`ssim`、`mae`、`fg_psnr_db` | 预测在归一化全序列上的指标，与训练中的增强窗口损失分开。PSNR 使用单位动态范围，MAE 使用全图像素 |
+| `known_rmse`、`corner_rmse` | 线性 F、B 的已知区域和角频带误差。复数 K 空间经 RSS 后不适用，混合汇总只保留共同指标 |
+| `base_*`、`delta_*` | 底图分数，以及预测减底图的差。NRMSE 和 MAE 负差为改善，PSNR 和 SSIM 正差为改善 |
+| `fg_nrmse_improvement` | 1 − 预测 / 底图，正值为改善。底图误差为零时留空。汇总行使用两组患者均值计算 |
+| `improved`、`worse`、`tied` | 根据每位患者的前景 NRMSE 与底图比较计数。另有相对改善率中位数、差值中位数和最佳、最差差值及患者标识。未开底图对照时留空 |
+
+### 实际增强分布
+
+`debug.augmentation_stats.enabled` 直接统计进入训练的 HR、LR 和模型底图，沿用原有随机抽样和处理结果。记录在 `debug/augmentation/`。
+
+| 文件 | 查看方式 |
+|---|---|
+| `epochs.csv` | 每轮按任务分组。选 `scope=all` 看总体，选 `scope=source` 按数据集、模态和影像来源拆分。两种范围不要相加。几何变换率以序列为分母，噪声和低前景比例以切片为分母 |
+| `sequences.csv` | 每个序列每个任务一行。包含翻转、旋转、变换后尺寸及间距、整例倍率 `sx/sy`、实际任务倍率 `task_sx/task_sy`、截止、尺度、噪声和强度统计。原始复数序列不进行图像几何增强 |
+| `windows.csv` | 每张训练切片一行，提供轮次、批次、例号、原层号、窗口、前景占比和各任务实际噪声参数。横纵和双轴共用一个窗口。整图的起点留空。长实验可设置 `save_windows: false` 仅保存前两张表 |
+
+`hr_*` 和 `lr_*` 强度统计使用归一化前的 HR 和训练加噪后的 LR，`input_*` 使用实际归一化、升网格和裁块后的底图。最小值、最大值、均值和总体标准差覆盖所有像素。P01、P50、P99 为等间距采样估计，每序列每种图像通常至多 65,536 像素，每层最少保留一个。实际采样数见 `*_quantile_pixels`。输入质量在相同尺度和窗口比较，按像素汇总 MAE 和 MSE 后计算 PSNR。
+
+`nonzero_level` 统计相对噪声参数大于零的层数，`noisy` 统计实际标准差大于零的层数。纯黑 LR 即使抽中加噪也可能仍为零。前景为绝对强度高于本例 HR 峰值 5% 的像素。`blank_slices` 是整层无前景，`empty_windows` 是窗口无前景，`low_foreground_fraction` 默认把前景占比不超过 1% 的窗口计入低前景。
+
+### 续训溯源与历史关联
+
+`debug.lineage.enabled` 面向 JSON 管理入口，可用于正式训练和独立过拟合。开启后根目录的 `lineage.json` 记录运行 ID、阶段范围、来源快照及 SHA-256、有效配置差异、Git 版本和源码摘要。正式训练按轮次，过拟合按更新步数。启用 `snapshot_source` 时同时生成 `source.zip`，只归档项目的 `main.py` 和 `src/` 下的 Python 源文件。完整快照本身保持原格式。
+
+续训成功结束后，`debug/history/` 按 `run_id` 联接已有的健康监测、模型探针、同口径评估及增强汇总，过拟合则联接步级指标和健康记录。若从已跑 10 轮的第 3 轮快照开始分支，只继承前 3 轮。每次运行的逐例明细和图像仍存于自己的目录，路径见 `segments`。请保留父实验目录。父记录缺失、摘要不匹配或旧版本没有溯源文件时，仍按原快照校验规则续训，记录警告并省略无法核对的诊断历史。初始化主干只记录来源，不继承历史。
+
+额外评估、统计、快照校验和文件写入都会增加耗时及资源占用。对比速度时请保持开关一致。目录中的图像、样本、患者摘要和代码快照应按项目权限保管。
+
 ### 固定小样本过拟合
 
 ```powershell
@@ -154,7 +212,7 @@ python main.py --config configs/smoke/overfit.json
 
 1. 按清单顺序选择前 `cases` 个训练序列，每例最多取中央 `slices_per_case` 层。沿用数据集索引和分组核查，仅加载训练影像。固定倍率与截止，关闭预取、随机变换、交换倍率、随机截频和噪声。一次性在 CPU 完成整图退化、按任务归一化、升网格和可用的真值分解。指定窗口时取对齐采样网格的中央块，无窗口时保留整图。固定样本驻留 CPU。
 2. 每一步按 `batch_size` 分批送入训练设备，遍历全部固定切片和所选任务，按切片数累积梯度，最后统一更新一次。沿用模型、损失、优化器、精度和梯度裁剪。示例只选 xy。每步更新后用 FP32 在同一小组上测量，调度器按步推进，Plateau 监控该组损失。总步数取 `overfit.steps`，覆盖 `training.epochs`。
-3. 查看 `overfit/summary.json` 中的 `loss_reduction`（相对第 0 步）、`improved`（最终损失是否下降）、`beats_input`（最终 SR MAE 是否小于底图 MAE）和 `best_step`。先确认损失下降，再检查是否超过底图。两项只用于诊断学习能力，泛化性能仍需看正式验证。这里不访问验证影像，不启用验证探针，不写正式的验证报告和实验汇总表。
+3. 查看 `overfit/summary.json` 中的 `loss_reduction`（相对第 0 步）、`improved`（最终损失是否下降）、`beats_input`（最终 SR MAE 是否小于底图 MAE）和 `best_step`。先确认损失下降，再检查是否超过底图。两项只用于诊断学习能力，泛化性能仍需看正式验证。这里不访问验证影像，不启用验证探针、Train Eval、额外底图评估或随机增强统计，不写正式的验证报告和实验汇总表。
 4. `overfit/metrics.csv` 在起点、每 `interval_steps` 步和末步记录。MAE、MSE 按切片及任务等权，PSNR 由汇总 MSE 计算，分量 RMS 仅统计 xy。打开 `debug.prediction_preview.enabled` 后，在 `overfit/predictions/index.html` 按步比较相同训练列。支持原有输入预览、健康监测和损失分解，`debug/health` 把本次运行段汇成一轮，`steps.csv` 记录更新前的训练量。
 5. 权重与快照单独保存在 `overfit/`。按原 `checkpoint` 开关，`best.pt` 取更新后固定组损失最小的一步，`last.pt` 在输出步保存，`epoch_NNNN.pt` 按 `save_interval` 步留档。用 `checkpoint.resume_from` 指向完整快照并提高总步数即可继续。新目录从恢复步开始导出，摘要保留最初第 0 步的基准。正式训练与过拟合快照不可混用。
 

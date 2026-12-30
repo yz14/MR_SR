@@ -133,6 +133,7 @@ def fit(
     prefetch: bool = False,
     preview_pairs: int = 0,
     debug: "Debug | None" = None,
+    trace=None,
 ) -> dict:
     if init is not None and checkpoint.resume_from:
         raise ValueError("Cannot both initialize and resume")
@@ -140,12 +141,22 @@ def fit(
     state = TrainingState.create(
         model, rng, details, options or Optimization(), checkpoint, train, val
     )
+    paired = debug is not None and (
+        debug.train_eval.enabled or debug.evaluation.baseline or debug.evaluation.per_patient
+    )
     if debug is not None and (
-        debug.health.enabled or debug.prediction_preview.enabled or debug.model_probes.enabled
+        debug.health.enabled
+        or debug.prediction_preview.enabled
+        or debug.model_probes.enabled
+        or paired
+        or debug.augmentation_stats.enabled
+        or debug.lineage.enabled
     ):
         output = local_path(output, reserve=60)
     output.mkdir(parents=True, exist_ok=True)
     history = state.history
+    if trace is not None:
+        trace.start(len(history))
     if config.online != TrainConfig().online and any(
         case.kspace_path is not None or case.format == "kspace" for case in train
     ):
@@ -160,6 +171,15 @@ def fit(
     start = perf_counter()
     first_epoch = len(history) + 1
     health = predictions = probes = None
+    evaluation = augmentation = None
+    if paired:
+        from .diagnostics.cohort import EvaluationMonitor
+
+        evaluation = EvaluationMonitor(output, train, val, config, op, model_spec["name"], debug)
+    if debug is not None and debug.augmentation_stats.enabled:
+        from .diagnostics.augmentation import AugmentationMonitor
+
+        augmentation = AugmentationMonitor(output, debug.augmentation_stats)
     if debug is not None:
         preview_pairs = preview_pairs or debug.input_pairs
     if debug is not None and debug.health.enabled:
@@ -183,6 +203,8 @@ def fit(
             first_epoch,
         )
     for epoch in range(first_epoch, config.epochs + 1):
+        if augmentation is not None:
+            augmentation.begin_epoch(epoch)
         if health is not None:
             health.begin_epoch(epoch)
         lr = state.optimizer.param_groups[0]["lr"]
@@ -205,7 +227,10 @@ def fit(
             preview,
             health,
             predictions.sampler if predictions else None,
+            augmentation,
         )
+        if augmentation is not None:
+            augmentation.finish_epoch()
         if options is not None:
             stats["lr"] = lr
         if health is not None:
@@ -219,12 +244,15 @@ def fit(
             config.central,
             preview=predictions.validation if predictions else None,
             probes=active_probes,
+            audit=evaluation.validation.start(epoch) if evaluation else None,
         )
         if active_probes is not None:
             with isolated_rng(state.update.device):
                 active_probes.finish()
         if predictions is not None:
             predictions.finish(model)
+        if evaluation is not None:
+            evaluation.train_eval(epoch, model)
         history.append(
             dict(epoch=epoch, **stats, val=dev["mean"], seconds=elapsed + perf_counter() - start)
         )
@@ -242,4 +270,8 @@ def fit(
             write_report(output / "validation.json", dev)
         write_report(output / "training.json", {"details": details, "epochs": history})
         state.finish_epoch(epoch, output, checkpoint)
+        if trace is not None:
+            trace.advance(epoch, output, checkpoint)
+    if trace is not None:
+        trace.finish()
     return details

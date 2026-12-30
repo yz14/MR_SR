@@ -24,6 +24,12 @@ class Case:
     seg_path: Path | None = None
     kspace_path: Path | None = None
     dataset: str | None = None
+    manifest_dataset: str | None = None
+
+    @property
+    def dataset_label(self) -> str:
+        # Only the organized dataset field participates in cache lookup.
+        return self.dataset or self.manifest_dataset or "CSV"
 
 
 def read_datasets(root: Path, names: list[str], modality: str | None = None) -> list[Case]:
@@ -96,7 +102,16 @@ def read_manifest(path: Path, root: Path, modality: str | None = None) -> list[C
         files.add(source)
         if modality is None or row.modality == modality:
             subject = f"{row.dataset}/{row.subject_id}"
-            cases.append(Case(subject, row.split, row.modality, source, row.format))
+            cases.append(
+                Case(
+                    subject,
+                    row.split,
+                    row.modality,
+                    source,
+                    row.format,
+                    manifest_dataset=row.dataset,
+                )
+            )
     return cases
 
 
