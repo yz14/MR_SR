@@ -1,0 +1,18 @@
+# Downloaded MRI datasets and previews (keep large data out of Git)
+/data/
+/runs/
+.pytest_cache/
+.ruff_cache/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

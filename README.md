@@ -1,0 +1,76 @@
+# MR_SR · MRI 面内超分实验
+
+[IP-001 方案](doc/quick_guides/IP-001_横纵双路径接力_quick_guide.md)研究同一张切片上的横纵恢复顺序。训练、评测与数据检查共用 `python -m scripts.sr`。[代码地图](docs/atlas/INDEX.md)列出扩展入口。[公共实验约定](doc/05_公共实验设计与先导验证记录.md)见 E01 和 E02。
+
+## 在本机验证
+
+从仓库根目录打开 PowerShell。本机在 `.venv/smoke` 隔离安装了三个影像读取包，未修改 py314 环境。新机器可在目标 Python 环境用 `python -m pip install -r requirements.txt` 安装训练和测试依赖。下载工具另见[公开样本说明](scripts/download/README.md)。
+
+```powershell
+$py = 'D:\miniconda\envs\py314\python.exe'
+if (Test-Path .venv/smoke) { $env:PYTHONPATH = "$PWD\.venv\smoke;$env:PYTHONPATH" }
+& $py -m pytest -q tests
+& $py -m scripts.sr --help
+```
+
+单元和端到端测试只构造小型数据。下面用本机公开 IXI T1 的每例中心一层跑通完整链路。示例特意采用极小网络和一次更新，分数只用于排查程序错误。重复使用同一输出目录会替换同名训练文件。
+
+```powershell
+$dataArgs = @('--manifest','data/splits/ixi_splits.csv','--modality','T1','--central','1')
+$tiny = @('--width','4','--depth','1','--patch','24','--epochs','1','--seed','28')
+$run = 'runs/ixi-F'
+& $py -m scripts.sr audit @dataArgs --family F --out "$run/audit.json"
+& $py -m scripts.sr train @dataArgs @tiny --family F --model plain --out "$run/plain"
+& $py -m scripts.sr pilot @dataArgs --baseline "$run/plain/best.pt" --out "$run/budget.json"
+& $py -m scripts.sr train @dataArgs @tiny --family F --model ip001 --out "$run/mean"
+& $py -m scripts.sr pilot @dataArgs --baseline "$run/plain/best.pt" --relay "$run/mean/best.pt" --block 16 --out "$run/paths.json"
+& $py -m scripts.sr train @dataArgs @tiny --family F --model direct --out "$run/direct"
+& $py -m scripts.sr train @dataArgs @tiny --family F --model adaptive --init "$run/mean/best.pt" --out "$run/adaptive"
+& $py -m scripts.sr eval @dataArgs --checkpoint "$run/direct/best.pt" --out "$run/direct.json"
+& $py -m scripts.sr eval @dataArgs --checkpoint "$run/mean/best.pt" --out "$run/mean.json"
+& $py -m scripts.sr compare --reference "$run/direct.json" --candidate "$run/mean.json" --out "$run/paired.json"
+```
+
+**先导决策。** 正式研究先看 `budget.json` 的 `q` 和 `ceiling_db`。这是保持其余三分量误差固定、完全修正角区时的全视野上限。若上限很小，先比较普通网络加单轴样本的收益。再看 `paths.json` 中两条单路径、等权、当前模型与逐块择优的 PSNR，以及横后纵胜出的块占比。择优只在 `val` 用真实角区比较每块误差，遇平局选横后纵，拼接后再投影。它只描述参考答案可揭示的互补性。两路同错时可停在单路径或直接预测。确有互补时再用等权权重初始化 `adaptive`，并在对照中计入前一阶段的训练预算。
+
+## 数据与坐标
+
+- [划分脚本](scripts/data/README.md)生成 CSV，必备列为 `dataset,split,subject_id,modality,site,format,filepath`。相对路径基于 `--root`，默认 `data/raw`。按 `dataset + subject_id` 检查全表后再筛序列，同源文件路径不可重复。请在建表阶段统一同一患者历次检查的标识，跨数据集重复导出需预先核对。训练需要 `train` 和 `val`，最终评测显式传 `--split test` 或 `--split ood_test`。本地 IXI 样本没有独立测试组。
+- `nifti` 和 `analyze` 保留原始面内轴，数组从 X,Y,Z 转成 S,H,W。`dicom_dir` 读取单个序列的单帧灰度 DICOM，沿切片法线排序。DICOM 行距、列距转换为内部的 dx、dy。`npy` 支持 H,W 或 S,H,W。`h5` 使用 `reconstruction_rss`。后两种默认单位网格。未知单位和方向可查输出元数据。多线圈复数处理另见已有的 `src/data/degradation.py`。
+- `audit` 输出网格、面内间距、视野、可用的方向与采集矩阵信息，并检查中央切片的升网格误差。采集矩阵与导出分辨率的关系、重复插值、运动和实际可辨细节仍需结合协议和影像复核。影像、清单和逐例报告留在忽略目录 `data/` 和 `runs/`。散列键仅用于配对，报告仍应按敏感数据管理。
+- `--scale SX SY` 默认为 2 2，分别沿列和行，要求宽、高能被对应整数倍率整除。F 保留每个退化轴上 `2 × 倍率 × |频率索引| < 轴长` 的频率，保持正负号，零起点抽取。升网格先插零、再过同一低通并乘两轴倍率之积。B 按不重叠块平均并按块展开，采样中心偏移为 `((SX-1)/2, (SY-1)/2)` 个高清像素。倍率为 1 的轴完整保留。
+- 每个序列由低清图最大绝对值统一缩放，参考图沿用相同尺度。先在整张切片上退化、升网格并生成监督分量，再按采样起点对齐裁块。可选 `--patch` 节省训练显存，F 的网络内部投影此时使用训练块的周期边界。正式验证、推理和先导诊断始终使用完整面内网格。去掉 `--central` 即处理所有层。
+
+## 模型与训练
+
+| `--model` | 用途 |
+| --- | --- |
+| `plain` | 带采样条件的普通残差网络，一次前向 |
+| `direct` | 与等权接力同宽、同参数量。双轴使用原向、转置及各自的水平镜像，共享同一网络独立预测四份残差，变换回原方向后平均。单轴调用一次 |
+| `three` | 共享特征、三个独立读出通道，分别投影到两条带和角区 |
+| `xy`、`yx` | 都保留第一步两条带，第二步只执行指定顺序 |
+| `ip001` | 双路径等权。两条路径各自投影到角区，混合后再投影 |
+| `adaptive` | 根据有符号分歧、绝对分歧与局部梯度学习权重。融合头初始化为等权 |
+| `haar`、`progressive` | 单层正交 Haar 系数残差和不分方向的四步残差细化。均为本地轻量对照，Haar 要求偶数边长 |
+
+各模型共用同一划分、采样和批次顺序。默认每批对同一组切片生成横、纵、双轴三个任务，依次累积梯度后更新一次，`--dual-only` 可关掉单轴增强。模型只接收底图、采样条件和目标像素间距。训练使用最终图 L1 加可用分量 L1 的平均值乘 `--auxiliary`（默认 0.1，可设 0）。使用 Adam，默认学习率 0.0001。运行配置、每轮日志、按验证患者平均前景 NRMSE 选出的权重和对应报告分别在 `training.json`、`best.pt`、`validation.json` 中。检查点用于推理或融合初始化，不含优化器状态。
+
+## 冻结评测与推理
+
+以下命令接续上面的 PowerShell 会话。匹配 B 实验请换用独立的输出目录并将训练及核验中的 `--family F` 改为 `--family B`。评测默认继承检查点的退化和倍率。省去检查点可评测无训练的升网格底图。
+
+```powershell
+$ckpt = "$run/mean/best.pt"
+& $py -m scripts.sr eval @dataArgs --family F --out "$run/lift.json"
+& $py -m scripts.sr eval @dataArgs --checkpoint $ckpt --scale 2 4 --out "$run/x2y4.json"
+& $py -m scripts.sr eval @dataArgs --checkpoint $ckpt --scale 4 2 --out "$run/x4y2.json"
+& $py -m scripts.sr eval @dataArgs --checkpoint $ckpt --family M --phase 1 --out "$run/m-hard.json"
+& $py -m scripts.sr eval @dataArgs --checkpoint $ckpt --family M --phase 1 --unconstrained --out "$run/m-free.json"
+& $py -m scripts.sr probe --checkpoint $ckpt --pixel-mm 0.6 --out "$run/probe.json"
+```
+
+- M 在实值图上施加指定振幅的平滑正弦相位（默认零相位），复数截频后取模。两次测试均使用 F 式升网格。`--unconstrained` 旁路模型内部的所有残差投影。M 不计算正交误差上限。该模拟不能替代实采复数验证。
+- `eval` 在每个序列上汇总前景 NRMSE、全图与前景 PSNR、全图 SSIM，并在 F/B 下另报角区与已知区 RMSE。前景固定为参考绝对值大于该序列峰值的 5%，PSNR 动态范围为归一化后的 1，SSIM 为 11×11 高斯窗、标准差 1.5、有效中心。患者内先平均序列，再让各患者等权。耗时包括读入、退化、变换、推理及回传，不含指标计算。比较耗时需固定硬件、线程、批量与处理层数。
+- `compare` 核对划分、退化和对应参考数据，输出每位患者的前景 NRMSE 差值（候选减对照，负值为改善）、改善与退步人数以及患者级 2,000 次配对重采样的 95% 区间。只有一人时区间为空。仅接受两个 `eval` 报告。
+- `probe` 使用固定 96×96 人工结构，报告斜边 10%–90% 宽度、中点偏移与过冲，拐角及斜线局部 RMSE，以及亮暗线对检出率。以半对比度为检出阈值，线中心容差为一个像素。人工探针、开发诊断与独立测试分别解释。
+- 仅有真实低清数组时，用 `& $py -m scripts.sr infer --checkpoint $ckpt --input data/lr.npy --spacing 0.6 0.6 --out "$run/sr.npy"`。间距参数为**目标**网格的 dx、dy。输出 float32 数组，层数和强度单位不变。模拟实验不能用于推断实际扫描提速或临床有效性。
