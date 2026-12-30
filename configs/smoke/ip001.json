@@ -1,0 +1,24 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "../IP-001/baseline.json",
+  "experiment": {
+    "name": "smoke",
+    "description": "只用于验证流程，不能作为模型对照结果"
+  },
+  "data": {
+    "central_slices": 1
+  },
+  "preprocessing": {
+    "patch_size": 16
+  },
+  "model": {
+    "params": {
+      "width": 4,
+      "depth": 1
+    }
+  },
+  "training": {
+    "epochs": 1,
+    "batch_size": 1
+  }
+}

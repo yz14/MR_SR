@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.data.volumes import audit, load_volume, read_manifest, select
+from src.data.volumes import audit, load_volume, read_datasets, read_manifest, select
 from src.evaluation import evaluate, patient_key, pilot, predict
 from src.experiment import check_holdout, fit, restore, write_report
 from src.metrics import paired_nrmse
@@ -46,7 +46,10 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--phase", type=float, default=0.0, help="M smooth phase amplitude")
         command.add_argument("--threads", type=int, default=1)
     for command in (train, check, dev, test):
-        command.add_argument("--manifest", type=Path, required=True)
+        sources = command.add_mutually_exclusive_group(required=True)
+        sources.add_argument("--manifest", type=Path, help="legacy CSV input")
+        sources.add_argument("--datasets", nargs="+", help="dataset directories to combine")
+        command.add_argument("--datasets-root", type=Path, default=Path("datasets"))
         command.add_argument("--root", type=Path, default=Path("data/raw"))
         command.add_argument("--modality", help="use one sequence, e.g. T1")
         command.add_argument("--central", type=int, help="only N central slices, for smoke tests")
@@ -66,14 +69,32 @@ def parser() -> argparse.ArgumentParser:
             action="store_true",
             help="bypass learned residual projections (M stress test)",
         )
-    check.add_argument("--split", choices=("train", "val", "test", "ood_test"), default="train")
-    test.add_argument("--split", choices=("val", "test", "ood_test"), default="val")
+    check.add_argument(
+        "--split", choices=("train", "valid", "val", "test", "ood_test"), default="train"
+    )
+    test.add_argument("--split", choices=("valid", "val", "test", "ood_test"), default="val")
     train.add_argument("--model", choices=MODELS, default="ip001")
     train.add_argument("--width", type=int, default=32)
     train.add_argument("--depth", type=int, default=4)
     train.add_argument("--epochs", type=int, default=1)
     train.add_argument("--lr", type=float, default=1e-4)
     train.add_argument("--seed", type=int, default=28)
+    train.add_argument(
+        "--noise-max",
+        type=float,
+        help="max LR noise sigma relative to slice peak (datasets: .01, CSV: 0)",
+    )
+    geometry = train.add_mutually_exclusive_group()
+    geometry.add_argument(
+        "--train-scales",
+        type=int,
+        nargs="+",
+        default=(),
+        help="draw one isotropic scale per volume",
+    )
+    geometry.add_argument(
+        "--swap-axes", action="store_true", help="randomly transpose anisotropic scales"
+    )
     train.add_argument("--patch", type=int, help="aligned square training crop after degradation")
     train.add_argument("--auxiliary", type=float, default=0.1)
     train.add_argument("--dual-only", action="store_true", help="ablate single-axis augmentation")
@@ -121,7 +142,11 @@ def main(argv=None) -> None:
         raise ValueError("Batch size must be positive")
     action = args.action
     if hasattr(args, "manifest"):
-        cases = read_manifest(args.manifest, args.root, args.modality)
+        cases = (
+            read_datasets(args.datasets_root, args.datasets, args.modality)
+            if args.datasets
+            else read_manifest(args.manifest, args.root, args.modality)
+        )
     details = {}
     model = None
     if action == "pilot":
@@ -134,6 +159,9 @@ def main(argv=None) -> None:
     sx, sy = args.scale or (trained["sx"], trained["sy"])
     op = Sampling(args.family or trained["family"], sx, sy, args.phase)
     if action == "train":
+        if args.noise_max is None:
+            args.noise_max = 0.01 if args.datasets else 0.0
+        args.train_scales = tuple(args.train_scales)
         config = TrainConfig(**{f.name: getattr(args, f.name) for f in fields(TrainConfig)})
         spec = dict(name=args.model, width=args.width, depth=args.depth)
         fit(cases, op, spec, config, args.out, args.device, args.init)
@@ -151,8 +179,12 @@ def main(argv=None) -> None:
     }
     if action in ("eval", "pilot", "audit"):
         split = getattr(args, "split", "val")
+        if split == "valid":
+            split = "val"
         selected = select(cases, split)
-        report.update(split=split, central=args.central, modality=args.modality)
+        report.update(
+            split=split, central=args.central, modality=args.modality, datasets=args.datasets
+        )
         if details:
             check_holdout(details, selected)
     if action != "audit":

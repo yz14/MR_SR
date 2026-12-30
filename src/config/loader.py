@@ -1,0 +1,99 @@
+"""Load one standalone file or one overlay. Defaults apply after the merge."""
+
+import json
+import math
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from .settings import PROJECT, ExperimentConfig
+
+
+@dataclass(frozen=True)
+class LoadedConfig:
+    settings: ExperimentConfig
+    original: bytes
+    base: bytes | None = None
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def _finite(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON number {text}")
+    return value
+
+
+def _read(path: Path) -> tuple[dict, bytes]:
+    raw = path.read_bytes()
+    try:
+        obj = json.loads(
+            raw.decode("utf-8-sig"),
+            object_pairs_hook=_unique,
+            parse_constant=_finite,
+            parse_float=_finite,
+        )
+        if not isinstance(obj, dict):
+            raise ValueError("Expected a JSON object")
+        if not isinstance(obj.pop("$schema", ""), str):
+            raise ValueError("$schema must be a string")
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+    return obj, raw
+
+
+def _merge(base: dict, overlay: dict) -> dict:
+    result = base.copy()
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            value = _merge(base[key], value)
+        result[key] = value
+    return result
+
+
+def load_config(path: Path, project: Path = PROJECT) -> LoadedConfig:
+    """Only extends is relative to the file. Run paths are anchored at the repository."""
+    obj, raw = _read(path)
+    base_raw = None
+    if "extends" in obj:
+        parent = obj.pop("extends")
+        if not isinstance(parent, str) or not parent.strip():
+            raise ValueError("extends must be a non-empty local file path")
+        parent_path = (path.parent / parent).resolve()
+        if parent_path == path.resolve():
+            raise ValueError("A config cannot extend itself")
+        base, base_raw = _read(parent_path)
+        if "extends" in base:
+            raise ValueError("Only one level of extends is supported")
+        # Validate the base on its own, but merge its original, sparse values.
+        ExperimentConfig.model_validate(base)
+        obj = _merge(base, obj)
+
+    cfg = ExperimentConfig.model_validate(obj)
+    for section, fields in (
+        (cfg.experiment, ("output_root",)),
+        (cfg.data, ("datasets_root", "manifest", "root")),
+        (cfg.model, ("init_checkpoint",)),
+    ):
+        for name in fields:
+            value = getattr(section, name)
+            if value is not None:
+                setattr(section, name, str((project / value).resolve()))
+    # Reserve room for the timestamp, seed and report names on Windows hosts
+    # that enforce MAX_PATH, including deeply nested temporary directories.
+    exp = cfg.experiment
+    root = exp.output_root
+    if os.name == "nt" and len(str(Path(root) / exp.group / exp.name)) > 174:
+        if not root.startswith("\\\\?\\"):
+            if root.startswith("\\\\"):
+                root = "UNC\\" + root[2:]
+            exp.output_root = "\\\\?\\" + root
+    return LoadedConfig(cfg, raw, base_raw)

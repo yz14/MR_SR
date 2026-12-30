@@ -1,0 +1,430 @@
+{
+  "$defs": {
+    "Augmentation": {
+      "additionalProperties": false,
+      "properties": {
+        "noise_max": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "相对每张 LR 峰值的高斯噪声标准差上限。0 关闭，null 沿用数据源默认值",
+          "title": "Noise Max"
+        }
+      },
+      "title": "Augmentation",
+      "type": "object"
+    },
+    "Backbone": {
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "default": 32,
+          "description": "主干特征通道数",
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "integer"
+        },
+        "depth": {
+          "default": 4,
+          "description": "主干残差块数",
+          "exclusiveMinimum": 0,
+          "title": "Depth",
+          "type": "integer"
+        }
+      },
+      "title": "Backbone",
+      "type": "object"
+    },
+    "Data": {
+      "additionalProperties": false,
+      "properties": {
+        "datasets_root": {
+          "default": "datasets",
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Datasets Root",
+          "type": "string"
+        },
+        "datasets": {
+          "description": "规整数据集的目录名，与 manifest 二选一",
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Datasets",
+          "type": "array"
+        },
+        "manifest": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "旧版 CSV 清单路径",
+          "title": "Manifest"
+        },
+        "root": {
+          "default": "data/raw",
+          "description": "旧版 CSV 中的文件相对目录",
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Root",
+          "type": "string"
+        },
+        "modality": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "留空值 null 表示不过滤序列",
+          "title": "Modality"
+        },
+        "central_slices": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "仅取每例中央若干层，null 使用全部层",
+          "title": "Central Slices"
+        }
+      },
+      "title": "Data",
+      "type": "object"
+    },
+    "Degradation": {
+      "additionalProperties": false,
+      "properties": {
+        "family": {
+          "default": "F",
+          "description": "F 频域截断或 B 分块平均，真实复数数据用 F",
+          "enum": [
+            "F",
+            "B"
+          ],
+          "title": "Family",
+          "type": "string"
+        },
+        "scale": {
+          "default": [
+            2,
+            2
+          ],
+          "description": "固定倍率 [横, 纵]，验证始终使用此值",
+          "items": {
+            "minimum": 2,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Scale",
+          "type": "array"
+        },
+        "random_scales": {
+          "description": "训练时每例随机选一个等向倍率",
+          "items": {
+            "minimum": 2,
+            "type": "integer"
+          },
+          "title": "Random Scales",
+          "type": "array"
+        },
+        "swap_axes": {
+          "default": false,
+          "description": "训练时以 50% 概率交换横纵倍率，与 random_scales 互斥",
+          "title": "Swap Axes",
+          "type": "boolean"
+        }
+      },
+      "title": "Degradation",
+      "type": "object"
+    },
+    "Experiment": {
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "description": "方案目录名，例如 IP-001",
+          "pattern": "^[\\w][\\w.-]{0,63}$",
+          "title": "Group",
+          "type": "string"
+        },
+        "name": {
+          "description": "组内实验名，例如 baseline",
+          "pattern": "^[\\w][\\w.-]{0,63}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "seed": {
+          "default": 28,
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "output_root": {
+          "default": "runs",
+          "description": "实验目录和 experiments.csv 的共同根目录",
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Output Root",
+          "type": "string"
+        }
+      },
+      "title": "Experiment",
+      "type": "object"
+    },
+    "Loss": {
+      "additionalProperties": false,
+      "properties": {
+        "auxiliary": {
+          "default": 0.1,
+          "description": "分量 L1 均值权重。0 关闭，真实复数数据自动禁用",
+          "minimum": 0,
+          "title": "Auxiliary",
+          "type": "number"
+        }
+      },
+      "title": "Loss",
+      "type": "object"
+    },
+    "Model": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "default": "ip001",
+          "enum": [
+            "adaptive",
+            "direct",
+            "haar",
+            "ip001",
+            "plain",
+            "progressive",
+            "three",
+            "xy",
+            "yx"
+          ],
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Name",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/$defs/Backbone"
+        },
+        "init_checkpoint": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "用等权 IP-001 的 best.pt 初始化 adaptive 主干",
+          "title": "Init Checkpoint"
+        }
+      },
+      "title": "Model",
+      "type": "object"
+    },
+    "Optimizer": {
+      "additionalProperties": false,
+      "properties": {
+        "lr": {
+          "default": 0.0001,
+          "description": "Adam 学习率",
+          "exclusiveMinimum": 0,
+          "title": "Lr",
+          "type": "number"
+        }
+      },
+      "title": "Optimizer",
+      "type": "object"
+    },
+    "Preprocessing": {
+      "additionalProperties": false,
+      "properties": {
+        "patch_size": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "整图退化并升网格后对齐裁块，null 使用整图",
+          "title": "Patch Size"
+        }
+      },
+      "title": "Preprocessing",
+      "type": "object"
+    },
+    "Runtime": {
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "default": "cpu",
+          "description": "PyTorch 设备，例如 cpu 或 cuda:0",
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Device",
+          "type": "string"
+        },
+        "threads": {
+          "default": 1,
+          "description": "PyTorch CPU 线程数",
+          "exclusiveMinimum": 0,
+          "title": "Threads",
+          "type": "integer"
+        }
+      },
+      "title": "Runtime",
+      "type": "object"
+    },
+    "Training": {
+      "additionalProperties": false,
+      "properties": {
+        "epochs": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Epochs",
+          "type": "integer"
+        },
+        "batch_size": {
+          "default": 1,
+          "description": "每批切片数",
+          "exclusiveMinimum": 0,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "tasks": {
+          "default": [
+            "x",
+            "y",
+            "xy"
+          ],
+          "description": "三任务等权累积梯度，或仅训练 xy",
+          "enum": [
+            [
+              "x",
+              "y",
+              "xy"
+            ],
+            [
+              "xy"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tasks",
+          "type": "array"
+        }
+      },
+      "title": "Training",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "experiment": {
+      "$ref": "#/$defs/Experiment"
+    },
+    "data": {
+      "$ref": "#/$defs/Data"
+    },
+    "runtime": {
+      "$ref": "#/$defs/Runtime"
+    },
+    "preprocessing": {
+      "$ref": "#/$defs/Preprocessing"
+    },
+    "degradation": {
+      "$ref": "#/$defs/Degradation"
+    },
+    "augmentation": {
+      "$ref": "#/$defs/Augmentation"
+    },
+    "model": {
+      "$ref": "#/$defs/Model"
+    },
+    "training": {
+      "$ref": "#/$defs/Training"
+    },
+    "optimizer": {
+      "$ref": "#/$defs/Optimizer"
+    },
+    "loss": {
+      "$ref": "#/$defs/Loss"
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "extends": {
+      "type": "string",
+      "minLength": 1,
+      "description": "相对于本文件的完整配置路径。只允许一层继承。"
+    }
+  },
+  "title": "ExperimentConfig",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "if": {
+    "not": {
+      "required": [
+        "extends"
+      ]
+    }
+  },
+  "then": {
+    "required": [
+      "experiment",
+      "data"
+    ],
+    "properties": {
+      "experiment": {
+        "required": [
+          "group",
+          "name"
+        ]
+      }
+    }
+  }
+}

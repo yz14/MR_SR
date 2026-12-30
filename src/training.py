@@ -22,15 +22,40 @@ class TrainConfig:
     auxiliary: float = 0.1
     dual_only: bool = False
     central: int | None = None
+    noise_max: float = 0.0
+    train_scales: tuple[int, ...] = ()
+    swap_axes: bool = False
 
     def __post_init__(self):
         if (
             min(self.epochs, self.batch_size) < 1
             or not 0 < self.lr < math.inf
             or not 0 <= self.auxiliary < math.inf
+            or not 0 <= self.noise_max < math.inf
+            or any(s < 2 for s in self.train_scales)
             or (self.patch is not None and self.patch < 1)
         ):
             raise ValueError("Invalid training parameters")
+
+
+def training_operator(op: Sampling, config: TrainConfig, rng: torch.Generator) -> Sampling:
+    """Draw per-volume geometry only in training. Validation keeps the requested grid."""
+    if config.train_scales:
+        index = torch.randint(len(config.train_scales), (), generator=rng).item()
+        scale = config.train_scales[index]
+        return Sampling(op.family, scale, scale)
+    if config.swap_axes and torch.rand((), generator=rng).item() < 0.5:
+        return Sampling(op.family, op.sy, op.sx)
+    return op
+
+
+def training_input(low: Tensor, noise_max: float, rng: torch.Generator) -> Tensor:
+    """Independent Gaussian noise levels relative to each clean LR slice's peak."""
+    if not noise_max:
+        return low
+    peak = low.abs().amax(dim=(-2, -1), keepdim=True)
+    sigma = torch.rand(peak.shape, generator=rng) * noise_max * peak
+    return low + sigma * torch.randn(low.shape, dtype=low.dtype, generator=rng)
 
 
 def tasks(op: Sampling, dual_only: bool) -> tuple[Sampling, ...]:
@@ -104,18 +129,19 @@ def train_epoch(
     device = next(model.parameters()).device
     model.train()
     total, count, steps = 0.0, 0, 0
-    operators = tasks(op, config.dual_only)
     for i in torch.randperm(len(cases), generator=rng).tolist():
         volume = load_volume(cases[i], config.central)
         images = volume.images
+        selected = training_operator(op, config, rng)
+        operators = tasks(selected, config.dual_only)
         observations = []
         for task in operators:
-            low = task.degrade(images).contiguous()
+            low = training_input(volume.observe(task).contiguous(), config.noise_max, rng)
             observations.append((task, low, intensity(low)))
 
         indices = torch.randperm(len(images), generator=rng)
         for batch in indices.split(config.batch_size):
-            window = crop_window(images, op, config.patch, rng)
+            window = crop_window(images, selected, config.patch, rng)
             optimizer.zero_grad(set_to_none=True)
             for task, low, scale in observations:
                 value = batch_loss(
@@ -125,7 +151,8 @@ def train_epoch(
                     task,
                     volume.spacing,
                     window,
-                    config.auxiliary,
+                    # Coil combination is nonlinear. Never supervise fictitious orthogonal bands.
+                    config.auxiliary if volume.kspace is None else 0.0,
                 ) / len(operators)
                 if not torch.isfinite(value):
                     raise FloatingPointError("Non-finite reconstruction loss")

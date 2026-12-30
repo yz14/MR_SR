@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MRI 面内超分训练流程</title>
+  <link rel="stylesheet" href="flow/controls.css">
+  <link rel="stylesheet" href="flow/style.css">
+  <!-- Classic deferred scripts also work when this page is opened via file://. -->
+  <script defer src="flow/pipeline.js"></script>
+  <script defer src="flow/plans.js"></script>
+  <script defer src="flow/controls.js"></script>
+  <script defer src="flow/page.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 32 16">
+      <path d="M1 8h29M24 2l6 6-6 6"/>
+    </symbol>
+    <symbol id="chevron" viewBox="0 0 16 16">
+      <path d="m3 6 5 5 5-5"/>
+    </symbol>
+  </svg>
+  <header class="top">
+    <div class="wrap">
+      <div class="mast">
+        <h1>
+          <svg class="logo" viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M2 11 18 3l16 8-16 8Z" fill="currentColor" fill-opacity=".13"/>
+            <path d="m2 18 16 8 16-8M2 25l16 8 16-8"/>
+          </svg>
+          MRI 面内超分训练流程
+        </h1>
+        <div class="legend"><span class="blue">模型输入</span><span class="green">高清参考</span></div>
+        <label class="picker plan">方案<select id="plan" aria-label="研究方案与对照模型"></select></label>
+      </div>
+      <div class="toolbar">
+        <form id="controls" aria-label="切换训练流程示例"></form>
+        <button type="button" id="expand">
+          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="m5 6 4-4 4 4M5 12l4 4 4-4"/></svg>
+          <span>展开全部细节</span>
+        </button>
+      </div>
+    </div>
+  </header>
+  <noscript>请启用 JavaScript 以查看交互流程图。</noscript>
+  <p id="load-warning" role="alert" hidden>页面资源未完整加载，请确认同目录下的 flow 文件夹完整。</p>
+  <main class="wrap" id="workflow" hidden>
+    <div class="sr-only" id="status" role="status"></div>
+    <details id="setup">
+      <summary class="start">
+        <span class="inline">
+          <span class="heading"><b>1</b>读取一例</span>
+          <span class="lead" data-text="input"></span>
+          <code data-text="sourceShape"></code>
+        </span>
+        <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
+        <span class="inline">
+          <span class="heading"><b>2</b>当前退化任务</span>
+          <span class="lead" data-text="taskLabel"></span>
+          <strong class="dim" data-text="reduction"></strong>
+        </span>
+        <span class="more">说明<svg aria-hidden="true"><use href="#chevron"/></svg></span>
+      </summary>
+      <dl class="notes" data-notes="setupNotes"></dl>
+    </details>
+
+    <details id="observation" class="fork">
+      <summary class="lanes">
+        <span class="panel blue">
+          <span class="bar">
+            <span class="heading"><b>3A</b>生成低清图 LR</span>
+            <code id="lr-size" data-text="lrVolume"></code>
+            <span class="more">参数<svg aria-hidden="true"><use href="#chevron"/></svg></span>
+          </span>
+          <span class="contents">
+            <span class="sample" aria-hidden="true"><span class="grid" id="lr-grid"></span><span data-text="lrSize"></span></span>
+            <span id="degrade" class="operations" role="list" aria-label="生成低清图的操作"></span>
+          </span>
+        </span>
+        <span class="panel green">
+          <span class="bar">
+            <span class="heading"><b>3B</b><span id="reference-title" data-text="referenceTitle"></span></span>
+            <code data-text="hrVolume"></code>
+          </span>
+          <span class="contents reference">
+            <span class="sample" aria-hidden="true"><span class="grid"></span><span data-text="hrSize"></span></span>
+            <span class="reference-text"><strong data-text="refAction"></strong><span data-text="refNote"></span></span>
+          </span>
+        </span>
+      </summary>
+      <dl class="notes" data-notes="degradeNotes"></dl>
+    </details>
+
+    <details id="batch" class="shared">
+      <summary>
+        <span class="strip">
+          <span class="heading"><b>4</b>分批与归一化</span>
+          <span class="lead" data-text="normalization"></span>
+          <strong class="dim">整例 S 层 → 单批 N 层</strong>
+          <span class="more">公式<svg aria-hidden="true"><use href="#chevron"/></svg></span>
+        </span>
+        <span class="lanes shapes">
+          <span class="blue">单批 LR ÷ <i>s<sub data-text="axis"></sub></i> <code id="batch-lr-size" data-text="lrBatch"></code></span>
+          <span class="green">单批 HR ÷ <i>s<sub data-text="axis"></sub></i> <code data-text="hrBatch"></code></span>
+        </span>
+      </summary>
+      <dl class="notes" data-notes="batchNotes"></dl>
+    </details>
+
+    <details id="prepare" class="fork">
+      <summary class="lanes">
+        <span class="panel blue">
+          <span class="bar">
+            <span class="heading"><b>5A</b><span data-text="liftTitle"></span></span>
+            <span class="tag" data-text="liftKind"></span>
+            <span class="dim" data-text="liftSize"></span>
+            <span class="more">参数<svg aria-hidden="true"><use href="#chevron"/></svg></span>
+          </span>
+          <span class="chain" role="list" id="lift" aria-label="准备模型底图的操作"></span>
+        </span>
+        <span class="panel green">
+          <span class="bar"><span class="heading"><b>5B</b>准备监督目标</span><code data-text="hrBatch"></code></span>
+          <span class="target" data-text="target"></span>
+        </span>
+      </summary>
+      <dl class="notes" data-notes="liftNotes"></dl>
+    </details>
+
+    <section class="strip" id="crop-step" aria-label="裁块">
+      <h2 class="heading"><b>6</b>同窗口裁块</h2>
+      <span class="tag random" id="crop-random">逐批随机</span>
+      <span class="lead" data-text="cropText"></span>
+      <code data-text="baseShape"></code>
+    </section>
+    <section class="lanes" id="prediction" aria-label="模型预测与高清参考">
+      <div class="predict blue">
+        <div class="node">
+          <strong data-text="baseLabel"></strong>
+          <code data-text="baseShape"></code>
+          <span class="minor" data-text="conditions"></span>
+        </div>
+        <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
+        <a id="model-link" class="blackbox">
+          <h2 class="heading"><b>7</b><span data-text="model"></span>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4.5 3H13v8.5"/></svg>
+          </h2>
+          <span data-text="modelLabel"></span>
+        </a>
+        <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
+        <div class="node"><strong>预测图 SR</strong><code data-text="outputShape"></code></div>
+      </div>
+      <div class="bypass green">
+        <span class="pass" aria-hidden="true"></span>
+        <div class="node"><strong>目标图 HR</strong><code data-text="targetShape"></code><span class="minor">绕过模型，直接参与损失计算</span></div>
+      </div>
+    </section>
+
+    <details class="shared" id="objective">
+      <summary class="finish">
+        <span class="inline">
+          <span class="heading"><b>8</b>比较 <span class="blue">SR</span> 与 <span class="green">HR</span></span>
+          <strong class="loss" data-text="loss"></strong>
+        </span>
+        <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
+        <span class="inline">
+          <span class="heading"><b>9</b><span data-text="updateTitle"></span></span>
+          <span class="lead" data-text="update"></span>
+        </span>
+        <span class="more">公式<svg aria-hidden="true"><use href="#chevron"/></svg></span>
+      </summary>
+      <dl class="notes" data-notes="lossNotes"></dl>
+    </details>
+    <footer>
+      <div class="eval"><strong>验证与测试</strong><span data-text="evaluation"></span></div>
+      <details id="parameters">
+        <summary>参数与对应代码 <svg aria-hidden="true"><use href="#chevron"/></svg></summary>
+        <dl class="notes" data-notes="parameters"></dl>
+        <nav id="links" aria-label="对应代码"></nav>
+      </details>
+    </footer>
+  </main>
+  <script>window.addEventListener('load', () => {
+    document.getElementById('load-warning').hidden = !document.getElementById('workflow').hidden;
+  });</script>
+</body>
+</html>

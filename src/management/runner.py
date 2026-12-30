@@ -1,0 +1,83 @@
+"""Run validated configurations without changing the training loop or old CLI."""
+
+import sys
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from pathlib import Path
+
+import torch
+
+from ..config import LoadedConfig
+from ..experiment import fit, write_report
+from .preflight import check_device, check_training, resolve_cases
+from .records import allocate, epoch_report, index_run, snapshot
+
+
+class _Tee:
+    def __init__(self, stream):
+        self.console, self.stream = sys.stdout, stream
+
+    def write(self, text: str) -> int:
+        self.console.write(text)
+        return self.stream.write(text)
+
+    def flush(self) -> None:
+        self.console.flush()
+        self.stream.flush()
+
+
+def execute(loaded: LoadedConfig, *, check: bool = False) -> Path | None:
+    cfg = loaded.settings
+    torch.set_num_threads(cfg.runtime.threads)
+    check_device(cfg.runtime.device)
+    cases = resolve_cases(cfg)
+    if check:
+        check_training(cfg, cases)
+        return None
+
+    run = allocate(cfg)
+    print(f"Run directory: {run}", flush=True)
+    state = {"status": "running", "started_at": datetime.now(timezone.utc).isoformat()}
+    write_report(run / "status.json", state)
+    metrics = {}
+    with (
+        (run / "training.log").open("w", encoding="utf-8") as log,
+        redirect_stdout(_Tee(log)),
+    ):
+        try:
+            snapshot(run, loaded, cases)
+            init = (
+                Path(cfg.model.init_checkpoint) if cfg.model.init_checkpoint else None
+            )
+            fit(
+                cases,
+                cfg.degradation.sampling(),
+                cfg.model.spec(),
+                cfg.train_config(),
+                run,
+                cfg.runtime.device,
+                init,
+            )
+            metrics = epoch_report(run, cfg.optimizer.lr)
+            state["status"] = "completed"
+            print(
+                f"Best epoch {metrics['best_epoch']}, val_fg_nrmse={metrics['val_fg_nrmse']:.6f}"
+            )
+        except (Exception, KeyboardInterrupt) as exc:
+            state["status"] = (
+                "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
+            )
+            state["error_type"] = type(exc).__name__
+            print(f"Run {state['status']} ({state['error_type']})")
+            raise
+        finally:
+            state["finished_at"] = datetime.now(timezone.utc).isoformat()
+            write_report(run / "status.json", {**state, **metrics})
+            try:
+                index_run(run, cfg, state["status"], metrics)
+            except (OSError, ValueError) as exc:
+                # A locked spreadsheet must not hide a training exception.
+                if state["status"] == "completed":
+                    raise
+                print(f"Could not update experiments.csv: {exc}", file=sys.stderr)
+    return run

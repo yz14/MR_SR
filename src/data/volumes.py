@@ -8,6 +8,9 @@ import torch
 from torch import Tensor
 
 from ..operators import Sampling
+from .cache import cached_slices
+from .catalog import assignments, dataset_path, inventory, metadata, read_lists
+from .kspace import kspace_info, read_kspace, rss, truncate
 from .splits import load_split_csv, verify_no_subject_leakage
 
 
@@ -18,6 +21,58 @@ class Case:
     modality: str
     path: Path
     format: str
+    seg_path: Path | None = None
+    kspace_path: Path | None = None
+    dataset: str | None = None
+
+
+def read_datasets(root: Path, names: list[str], modality: str | None = None) -> list[Case]:
+    """Combine local split lists. Check all subjects before any split/modality filtering."""
+    cases, records = [], []
+    if not names or len({name.casefold() for name in names}) != len(names):
+        raise ValueError("Specify distinct dataset names")
+    for name in names:
+        folder = dataset_path(root, name)
+        entries = read_lists(folder)
+        resources = inventory(folder)
+        meta = metadata(folder)
+        if not entries or entries.keys() != resources.keys():
+            raise ValueError("Dataset and split lists differ. Run the dataset index command")
+        records.extend(entries.values())
+        for key, item in entries.items():
+            files = resources[key]
+            if folder / item.relative not in files.values():
+                raise ValueError("Missing listed resource")
+            info = meta.get("cases", {}).get(key, {})
+            if (
+                info.get("has_seg")
+                and "segs" not in files
+                or info.get("has_kspace")
+                and "kspace" not in files
+            ):
+                raise ValueError("Previously paired resource missing")
+            tokens = key.split("_")
+            scan = (
+                info.get("modality")
+                or meta.get("modality")
+                or (tokens[1] if len(tokens) > 1 else "unknown")
+            )
+            if modality is None or scan == modality:
+                path = files.get("imgs") or files["kspace"]
+                cases.append(
+                    Case(
+                        item.subject,
+                        item.split,
+                        scan,
+                        path,
+                        "nifti" if "imgs" in files else "kspace",
+                        files.get("segs"),
+                        files.get("kspace"),
+                        name,
+                    )
+                )
+    assignments(records)
+    return cases
 
 
 def read_manifest(path: Path, root: Path, modality: str | None = None) -> list[Case]:
@@ -57,6 +112,13 @@ class Volume:
     images: Tensor  # S, 1, H, W
     spacing: tuple[float, float]
     metadata: dict
+    segmentation: Tensor | None = None
+    kspace: Tensor | None = None
+
+    def observe(self, op: Sampling) -> Tensor:
+        if self.kspace is not None:
+            return truncate(self.kspace, op)
+        return op.degrade(self.images)
 
 
 def intensity(low: Tensor) -> Tensor:
@@ -115,17 +177,33 @@ def _dicom(path: Path):
     return np.stack([a for _, a in ordered]), (dx, dy), meta
 
 
-def load_volume(case: Case, central: int | None = None) -> Volume:
+def load_volume(case: Case, central: int | None = None, *, use_cache: bool = True) -> Volume:
     """Keep the native in-plane grid. No resampling or independent HR scaling."""
     if central is not None and central < 1:
         raise ValueError("central slice count must be positive")
     path = case.path
     meta = {}
     spacing = (1.0, 1.0)
-    if case.format in {"nifti", "analyze"}:
+    raw = None
+    if case.kspace_path is not None:
+        raw, raw_start, raw_count = read_kspace(case.kspace_path, central)
+    if use_cache and case.dataset:
+        cached = cached_slices(case, central)
+        if cached is not None:
+            images, mask, grid = cached
+            return Volume(images, tuple(grid["spacing_xy"]), grid, mask, raw)
+    selection = None
+    if case.format == "kspace":
+        arr = rss(raw)[:, 0].numpy()
+        info = kspace_info(path)
+        spacing = tuple(info["spacing"] or (1.0, 1.0))
+        meta["source_units"] = info["units"]
+    elif case.format in {"nifti", "analyze"}:
         import nibabel as nib
 
-        image = nib.load(path)
+        from .conversion import read_image
+
+        image = read_image(path)
         if len(image.shape) not in (2, 3, 4) or (len(image.shape) == 4 and image.shape[3] != 1):
             raise ValueError("Expected a single 2D/3D NIfTI or Analyze volume")
         if np.issubdtype(image.get_data_dtype(), np.complexfloating):
@@ -144,10 +222,20 @@ def load_volume(case: Case, central: int | None = None) -> Volume:
             "affine": image.affine.tolist(),
             "slice_spacing_mm": zooms[2] * factor if len(zooms) > 2 else None,
         }
-        arr = image.get_fdata(dtype=np.float32)
-        if arr.ndim == 4:
-            arr = arr[..., 0]
-        arr = arr.T  # X,Y,Z -> S,H,W
+        count = image.shape[2] if len(image.shape) > 2 else 1
+        start = max(0, (count - central) // 2) if central else 0
+        selection = (count, start)
+        if raw is not None:
+            if (raw_count, *raw.shape[-2:]) != (count, image.shape[1], image.shape[0]):
+                raise ValueError("K-space/image shape mismatch")
+            # A paired magnitude preview supplies the grid only.
+            arr = rss(raw)[:, 0].numpy()
+        elif len(image.shape) == 2:
+            arr = image.get_fdata(dtype=np.float32).T
+        else:
+            stop = start + central if central else count
+            data = image.dataobj[:, :, start:stop]
+            arr = np.asarray(data, dtype=np.float32).reshape(*data.shape[:3]).T
     elif case.format in {"dicom_dir", "dicom"}:
         arr, spacing, meta = _dicom(path)
     elif case.format == "npy":
@@ -170,9 +258,33 @@ def load_volume(case: Case, central: int | None = None) -> Volume:
         raise ValueError("Invalid in-plane spacing")
     count, h, w = arr.shape
     start = max(0, (count - central) // 2) if central else 0
-    if central:
+    if case.format == "kspace":
+        count, start = raw_count, raw_start
+    elif selection:
+        count, start = selection
+    elif central:
         arr = arr[start : start + central]
-    images = torch.from_numpy(np.ascontiguousarray(arr, dtype=np.float32))[:, None]
+    mask = None
+    if case.seg_path:
+        from .conversion import read_image
+
+        label = read_image(case.seg_path)
+        if (
+            len(label.shape) not in (2, 3)
+            or (*label.shape, 1)[:3] != (w, h, count)
+            or ("affine" in meta and not np.allclose(label.affine, meta["affine"], atol=0.001))
+        ):
+            raise ValueError("Segmentation grid mismatch")
+        seg = (
+            np.asarray(label.dataobj)[..., None]
+            if len(label.shape) == 2
+            else label.dataobj[:, :, start : start + len(arr)]
+        )
+        mask = torch.from_numpy(np.require(seg.T, dtype=np.float32, requirements=["C", "W"]))[:, None]
+        if not torch.isfinite(mask).all():
+            raise ValueError("Non-finite segmentation")
+    # A single float32 NIfTI slice can already be contiguous but backed by read-only bytes.
+    images = torch.from_numpy(np.require(arr, dtype=np.float32, requirements=["C", "W"]))[:, None]
     if not torch.isfinite(images).all():
         raise ValueError("Non-finite pixel values")
     meta.update(
@@ -181,17 +293,25 @@ def load_volume(case: Case, central: int | None = None) -> Volume:
         fov_xy=[w * spacing[0], h * spacing[1]],
         slice_start=start,
         slices=len(images),
+        dataset=case.dataset,
+        has_seg=mask is not None,
+        source="complex_kspace" if raw is not None else "image",
     )
-    return Volume(images, spacing, meta)
+    return Volume(images, spacing, meta, mask, raw)
 
 
 def audit(volume: Volume, op: Sampling) -> dict:
     """Numerical grid checks, independent of the visual protocol review."""
     sample = volume.images[len(volume.images) // 2, 0].double()
-    low = op.degrade(sample)
+    if volume.kspace is not None:
+        low = truncate(volume.kspace[len(volume.images) // 2 : len(volume.images) // 2 + 1], op)[
+            0, 0
+        ]
+    else:
+        low = op.degrade(sample)
     lifted = op.lift(low)
     report = dict(volume.metadata, lr_shape=list(low.shape), origin_xy=op.origin)
-    if op.family != "M":
+    if op.family != "M" and volume.kspace is None:
         error = (lifted - op.base(sample)).abs().max().item()
         report["lift_max_abs"] = error
     else:

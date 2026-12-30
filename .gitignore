@@ -1,5 +1,6 @@
 # Downloaded MRI datasets and previews (keep large data out of Git)
 /data/
+/datasets/
 /runs/
 .pytest_cache/
 .ruff_cache/

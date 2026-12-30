@@ -57,15 +57,15 @@ def check_holdout(details: dict, cases: list[Case]) -> None:
             raise ValueError("Evaluation cohort overlaps training or model selection")
 
 
-def fit(
+def prepare_training(
     cases: list[Case],
     op: Sampling,
     model_spec: dict,
     config: TrainConfig,
-    output: Path,
     device: str,
     init: Path | None = None,
-) -> dict:
+) -> tuple[list[Case], list[Case], nn.Module, torch.Generator, dict]:
+    """Shared initialization for training and a write-free preflight."""
     train, val = select(cases, "train"), select(cases, "val")
     if set(cohort(train)) & set(cohort(val)):
         raise ValueError("Subject crosses splits")
@@ -77,6 +77,7 @@ def fit(
         "train": asdict(config),
         "sampling": asdict(op),
         "modalities": sorted({case.modality for case in train}),
+        "datasets": sorted({case.dataset for case in cases if case.dataset}),
         "train_patients": cohort(train),
         "val_patients": cohort(val),
         "parameters": sum(p.numel() for p in model.parameters()),
@@ -90,6 +91,19 @@ def fit(
                 raise ValueError(f"Incompatible warm-start {key}")
         initialize_adaptive(model, previous)
         details["parent"] = parent
+    return train, val, model, rng, details
+
+
+def fit(
+    cases: list[Case],
+    op: Sampling,
+    model_spec: dict,
+    config: TrainConfig,
+    output: Path,
+    device: str,
+    init: Path | None = None,
+) -> dict:
+    train, val, model, rng, details = prepare_training(cases, op, model_spec, config, device, init)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.lr)
     output.mkdir(parents=True, exist_ok=True)
     best, history = math.inf, []

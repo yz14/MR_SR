@@ -1,10 +1,21 @@
 # MR_SR · MRI 面内超分实验
 
-[IP-001 方案](doc/quick_guides/IP-001_横纵双路径接力_quick_guide.md)研究同一张切片上的横纵恢复顺序。训练、评测与数据检查共用 `python -m scripts.sr`。[代码地图](docs/atlas/INDEX.md)列出扩展入口。[公共实验约定](doc/05_公共实验设计与先导验证记录.md)见 E01 和 E02。
+[IP-001 方案](docs/quick_guides/IP-001_横纵双路径接力_quick_guide.md)研究同一张切片上的横纵恢复顺序。按配置管理训练和验证见 [JSON 实验指南](configs/README.md)。原有训练、评测与数据检查入口 `python -m scripts.sr` 继续可用。[代码地图](docs/atlas/INDEX.md)列出扩展入口。[公共实验约定](docs/05_公共实验设计与先导验证记录.md)见 E01 和 E02。
+
+## 用一个配置启动实验
+
+从仓库根目录运行。以下两条命令分别检查 [IP-001 完整配置](configs/IP-001/baseline.json) 和运行 [单层小模型测试](configs/smoke/ip001.json)，需要已规整的 IXI T1 训练集和验证集。训练完整配置时去掉第一条命令的 `--check`。
+
+```powershell
+python main.py --config configs/IP-001/baseline.json --check
+python main.py --config configs/smoke/ip001.json
+```
+
+每次运行创建独立目录，验证结果汇总到 `runs/experiments.csv`。用 `--show` 查看继承、默认值和路径解析后的实际参数。现有 `scripts.sr train --out` 仍按指定目录写出文件。
 
 ## 在本机验证
 
-从仓库根目录打开 PowerShell。本机在 `.venv/smoke` 隔离安装了三个影像读取包，未修改 py314 环境。新机器可在目标 Python 环境用 `python -m pip install -r requirements.txt` 安装训练和测试依赖。下载工具另见[公开样本说明](scripts/download/README.md)。
+从仓库根目录打开 PowerShell。本机在 `.venv/smoke` 隔离安装了影像读取与转换依赖，未修改 py314 环境。新机器可在目标 Python 环境用 `python -m pip install -r requirements.txt` 安装训练和测试依赖。下载工具另见[公开样本说明](scripts/download/README.md)。
 
 ```powershell
 $py = 'D:\miniconda\envs\py314\python.exe'
@@ -12,6 +23,18 @@ if (Test-Path .venv/smoke) { $env:PYTHONPATH = "$PWD\.venv\smoke;$env:PYTHONPATH
 & $py -m pytest -q tests
 & $py -m scripts.sr --help
 ```
+
+## 使用规整数据集
+
+每个数据集独立保存在 `datasets/<名称>/`，按主干名配对影像、分割和复数 K 空间。详见[入库、追加、缓存及退化说明](scripts/data/ORGANIZE.md)。以下示例混合训练公开样本，再单独加载 OASIS-1 的外部测试清单。
+
+```powershell
+& $py -m scripts.data.organize check --datasets IXI M4Raw OASIS-1 pelvic_organs liver_mr mra_vessel
+& $py -m scripts.sr train --datasets IXI M4Raw --width 4 --depth 1 --patch 16 --central 1 --epochs 2 --out runs/todo2/mix
+& $py -m scripts.sr eval --datasets OASIS-1 --split test --central 1 --checkpoint runs/todo2/mix/best.pt --out runs/todo2/external.json
+```
+
+## 用原有 CSV 复现 IP-001
 
 单元和端到端测试只构造小型数据。下面用本机公开 IXI T1 的每例中心一层跑通完整链路。示例特意采用极小网络和一次更新，分数只用于排查程序错误。重复使用同一输出目录会替换同名训练文件。
 

@@ -1,0 +1,11 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "baseline.json",
+  "experiment": {
+    "name": "scale4",
+    "description": "IXI T1 双轴 ×4"
+  },
+  "degradation": {
+    "scale": [4, 4]
+  }
+}

@@ -4,5 +4,9 @@ pillow>=10
 # Readers for NIfTI/Analyze, DICOM and HDF5 RSS respectively.
 nibabel>=5.2
 pydicom>=3.0
+SimpleITK>=2.3
 h5py>=3.10
 pytest>=8
+# Managed JSON experiments (main.py)
+pydantic>=2.10,<3
+filelock>=3.12

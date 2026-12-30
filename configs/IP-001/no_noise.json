@@ -1,0 +1,11 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "baseline.json",
+  "experiment": {
+    "name": "no_noise",
+    "description": "只关闭训练时的 LR 高斯噪声"
+  },
+  "augmentation": {
+    "noise_max": 0
+  }
+}

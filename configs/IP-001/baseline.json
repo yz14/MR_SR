@@ -1,0 +1,53 @@
+{
+  "$schema": "../experiment.schema.json",
+  "experiment": {
+    "group": "IP-001",
+    "name": "baseline",
+    "description": "IXI T1 双轴 ×2，横纵双路径等权融合",
+    "seed": 28,
+    "output_root": "runs"
+  },
+  "runtime": {
+    "device": "cpu",
+    "threads": 1
+  },
+  "data": {
+    "datasets_root": "datasets",
+    "datasets": ["IXI"],
+    "manifest": null,
+    "root": "data/raw",
+    "modality": "T1",
+    "central_slices": null
+  },
+  "preprocessing": {
+    "patch_size": 64
+  },
+  "degradation": {
+    "family": "F",
+    "scale": [2, 2],
+    "random_scales": [],
+    "swap_axes": false
+  },
+  "augmentation": {
+    "noise_max": 0.01
+  },
+  "model": {
+    "name": "ip001",
+    "params": {
+      "width": 32,
+      "depth": 4
+    },
+    "init_checkpoint": null
+  },
+  "training": {
+    "epochs": 1,
+    "batch_size": 1,
+    "tasks": ["x", "y", "xy"]
+  },
+  "optimizer": {
+    "lr": 0.0001
+  },
+  "loss": {
+    "auxiliary": 0.1
+  }
+}

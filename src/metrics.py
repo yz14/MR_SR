@@ -62,7 +62,12 @@ def summarize(rows: list[dict]) -> dict:
         grouped[row["subject"]].append(row)
 
     def average(items):
-        return {key: fmean(row[key] for row in items) for key in items[0]}
+        # Mixed image/RSS cohorts have no shared linear error decomposition.
+        return {
+            key: fmean(row[key] for row in items)
+            for key in items[0]
+            if all(key in row for row in items)
+        }
 
     patients = {}
     for subject, scans in grouped.items():
@@ -85,6 +90,7 @@ def paired_nrmse(reference: dict, candidate: dict, seed: int) -> dict:
                 s["subject"],
                 s["modality"],
                 s["reference_id"],
+                s.get("observation_id"),
                 s["grid"]["spacing_xy"],
                 s["grid"]["shape_shw"],
             )

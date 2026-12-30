@@ -1,0 +1,15 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "../IP-001/baseline.json",
+  "experiment": {
+    "group": "baselines",
+    "name": "direct",
+    "description": "Direct 对照，沿用 IP-001 的数据、倍率和训练预算，仅监督最终图像"
+  },
+  "model": {
+    "name": "direct"
+  },
+  "loss": {
+    "auxiliary": 0
+  }
+}

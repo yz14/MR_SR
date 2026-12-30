@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IP-001 · 横纵双路径接力 | 模型架构</title>
+  <link rel="stylesheet" href="../../flow/controls.css">
+  <link rel="stylesheet" href="../shared/style.css">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="../../flow/pipeline.js"></script>
+  <script defer src="../../flow/plans.js"></script>
+  <script defer src="../../flow/controls.js"></script>
+  <script defer src="../shared/page.js"></script>
+  <script defer src="../shared/diagrams.js"></script>
+  <script defer src="relay.js"></script>
+  <script defer src="model.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <div class="mast">
+        <a id="return" href="../../流程.html#prediction">
+          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M16 9H2m6-6L2 9l6 6"/></svg>训练流程
+        </a>
+        <h1><span id="model-title">IP-001</span><span id="model-subtitle">横纵双路径接力</span></h1>
+        <label class="picker plan">方案<select id="plan" aria-label="切换模型方案"></select></label>
+      </div>
+      <div class="toolbar">
+        <form id="controls" aria-label="架构示例参数"></form>
+        <button type="button" id="expand">
+          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="m5 6 4-4 4 4M5 12l4 4 4-4"/></svg>
+          <span>展开全部细节</span>
+        </button>
+      </div>
+    </div>
+  </header>
+  <p id="load-warning" role="alert">正在装入架构图。若长时间未显示，请启用 JavaScript 并检查 docs/flow 与 docs/models 目录是否完整。</p>
+  <main class="wrap" id="architecture" hidden>
+    <span class="sr-only" id="status" role="status"></span>
+    <section class="sheet" aria-labelledby="overview">
+      <div class="sheet-head">
+        <h2 id="overview"><b>1</b>模型整体架构</h2>
+        <span class="badge" data-text="summary"></span>
+        <span class="meta"><span data-text="shapeTitle"></span> · 输入与输出 <code data-text="baseShape"></code></span>
+      </div>
+      <div class="intro">
+        <span>当前图像、2 张间距图、2 张位置掩膜 → <strong>共享恢复网络 Rθ</strong> → 单通道原始残差 r</span>
+        <span>各次调用共享权重，分量投影在 Rθ 外完成。</span>
+      </div>
+      <div id="graph" role="group" aria-label="共享网络的调用路径">
+        <div id="base" class="endpoint" data-node="base">
+          <span id="base-image"></span>
+          <div><strong>输入底图 b</strong><small>已升至目标网格</small></div>
+          <a href="#backbone" class="conditions"><span data-symbol="conditions"></span>采样条件</a>
+        </div>
+        <div id="merge" data-node="merge">
+          <strong id="merge-name"></strong>
+          <span id="weights"></span>
+          <span id="reproject"></span>
+        </div>
+        <span class="sum" id="sum" data-node="sum" aria-label="加上已有分量"><span data-text="context"></span></span>
+        <div class="endpoint" id="output" data-node="output">
+          <span id="output-image"></span>
+          <div><strong>预测图 SR</strong><small data-text="result"></small></div>
+        </div>
+      </div>
+      <div class="key">
+        <a class="jump" href="#projection" id="direction-link">转置与投影</a>
+        <span id="band-intro"></span>
+        <span class="meta">两端为仿体示意 · <span data-text="domain"></span></span>
+      </div>
+      <div class="readout" aria-live="polite">
+        <strong id="explain-title"></strong><span id="explain"></span>
+        <button id="reset-call" type="button" hidden>返回总览</button>
+      </div>
+    </section>
+
+    <details class="sheet" id="backbone">
+      <summary>
+        <span class="sheet-head">
+          <span class="heading"><b>2</b><span data-symbol="restorer"></span>共享恢复网络 Rθ <span class="english">Restorer</span></span>
+          <span class="badge" id="input-call"></span>
+          <span class="meta param-key"><span><b>k</b> 卷积核</span><span><b>s</b> 步长</span><span><b>p</b> 填充</span><span><b>ch</b> 输入 → 输出通道</span></span>
+          <span class="toggle">通道与残差块</span>
+        </span>
+        <span class="chain backbone">
+          <span class="chain network-frame">
+            <span class="frame-label" id="network-label"></span>
+            <span class="stage">
+              <span data-symbol="features"></span>
+              <span class="unit"><strong>五通道输入</strong><small id="network-input"></small><code data-text="inputShape"></code></span>
+            </span>
+            <i></i><span id="head-conv"></span>
+            <i></i><span class="stage op-block">
+              <span data-symbol="blocks"></span>
+              <span class="unit"><strong id="block-count"></strong><small>各块参数独立</small></span>
+            </span>
+            <i></i><span id="tail-conv"></span>
+            <i></i><span class="stage">
+              <span data-symbol="residual"></span>
+              <span class="unit"><strong>原始残差 r</strong><small>单通道输出</small><code data-text="baseShape"></code></span>
+            </span>
+          </span>
+          <i></i>
+          <span class="stage project-frame">
+            <span class="frame-label">Rθ 外 · 分量投影</span>
+            <span id="project-map"></span>
+            <span class="unit"><strong id="project-name"></strong><span id="project-formula"></span></span>
+          </span>
+        </span>
+      </summary>
+      <div class="split detail">
+        <div>
+          <div class="channel-head">
+            <h3>5 张图按通道拼接 <span class="english">转置前示例</span></h3>
+            <div id="call-picker" role="group" aria-label="切换查看各次调用"></div>
+          </div>
+          <div id="channels"></div>
+          <dl class="channel-guide">
+            <div><dt>图像</dt><dd>归一化的 LR 升到目标尺寸得到底图 b。<span id="relay-note">接力时只替换这一通道。</span></dd></div>
+            <div><dt>间距图</dt><dd><b>dₓ、dᵧ</b> 分别表示 HR 的横向、纵向 spacing，本例取 <span class="dim" id="spacing-x"></span> 和 <span class="dim" id="spacing-y"></span>。各自乘以对应倍率，得到 LR 间距，分别填满两张图。</dd></div>
+            <div><dt>位置掩膜</dt><dd>蓝格和橙格为 1，灰格为 0。<span id="mask-rule"></span>掩膜只提供位置，不与图像或特征相乘。</dd></div>
+          </dl>
+        </div>
+        <div>
+          <h3>块内特征残差 <span class="english">ResidualBlock</span><span class="badge">单块示意</span></h3>
+          <div id="residual-block"></div>
+          <p class="formula" id="block-formula"></p>
+        </div>
+      </div>
+    </details>
+
+    <details class="sheet" id="projection">
+      <summary>
+        <span class="sheet-head">
+          <span class="heading"><b>3</b>方向投影与图像重建</span>
+          <span class="badge" data-text="result"></span>
+          <span class="meta" data-text="projection"></span>
+          <span class="toggle">转置与投影</span>
+        </span>
+        <span id="bands" class="chain"></span>
+      </summary>
+      <div class="detail">
+        <div class="directions">
+          <h3>方向与权重共享</h3>
+          <div id="routes"></div>
+          <p id="transpose"></p>
+        </div>
+        <div class="split">
+          <div>
+            <h3 id="projection-title"></h3>
+            <p data-text="boundary"></p>
+            <p>记 Qₓ = I − Pₓ、Qᵧ = I − Pᵧ。未退化轴的 P 为恒等映射，Q 为零。</p>
+            <p id="base-note"></p>
+          </div>
+          <div>
+            <h3 id="fusion-title"></h3>
+            <p id="fusion-formula" class="formula"></p>
+            <p data-text="mergeNote"></p>
+            <div id="gate-note" hidden>
+              <p>门控输入为 c₁ − c₂、|c₁ − c₂| 和 b + u + v 的横纵差分绝对值。</p>
+              <div id="gate-layers"></div>
+              <p>末层卷积的权重与偏置初始为 0，初始 w = 0.5。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <section class="sheet" aria-labelledby="compare">
+      <div class="sheet-head">
+        <h2 id="compare"><b>4</b>训练与推理</h2>
+        <span class="meta">下方的模型框代表第 1 节的完整架构 · 默认开启硬投影</span>
+      </div>
+      <div class="split compare">
+        <div>
+          <h3>训练 <span class="badge" data-text="trainSummary"></span></h3>
+          <div class="train-graph">
+            <div id="tasks"></div>
+            <span class="bracket"></span>
+            <div class="update"><strong>等权累积梯度</strong><span>Adam 更新 1 次</span></div>
+          </div>
+          <p><strong data-text="trainSize"></strong> · <span data-text="loss"></span></p>
+          <p data-text="targetNote"></p>
+        </div>
+        <div>
+          <h3>推理 <span class="badge" data-text="inferSummary"></span></h3>
+          <div class="chain infer">
+            <span class="unit"><strong data-text="inferInput"></strong><small>归一化 · 升网格</small></span>
+            <i></i><span class="unit box"><strong data-text="model"></strong><small>整图前向 1 次</small></span>
+            <i></i><span class="unit"><strong data-text="inferOutput"></strong><small>恢复原强度</small></span>
+          </div>
+          <p>只输入 LR 与采样条件。按整例尺度归一化，分批预测后拼回整例，再乘回尺度。关闭训练加噪与随机裁块。</p>
+        </div>
+      </div>
+      <details class="fineprint">
+        <summary><span class="toggle">监督与可选设置</span></summary>
+        <p>默认对同一批切片依次运行 x、y、xy，任务损失各除以 3 后反向传播。<code>--dual-only</code> 只运行 xy，按完整任务损失更新。<code>--auxiliary 0</code> 关闭分量监督。</p>
+        <p>第二步在训练和推理时都接收第一步的真实预测。HR 只用于监督和评测。推理或测试指定 <code>--unconstrained</code> 时会跳过各次残差投影，图中展示默认路径。</p>
+      </details>
+    </section>
+    <footer>
+      <a href="#overview" class="back-top">↑ 返回总图</a>
+      <span>对应实现</span>
+      <a href="../../../src/models/ip001.py">接力与融合</a>
+      <a href="../../../src/models/common.py">条件与主干</a>
+      <a href="../../../src/operators.py">投影算子</a>
+      <a href="../../../src/training.py">训练与损失</a>
+      <a href="../../../src/evaluation.py">推理</a>
+      <a href="../../../scripts/sr.py">默认参数</a>
+    </footer>
+  </main>
+</body>
+</html>

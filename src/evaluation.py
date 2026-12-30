@@ -56,11 +56,15 @@ def evaluate(
     for case in cases:
         start = perf_counter()
         volume = load_volume(case, central)
-        low = op.degrade(volume.images)
+        low = volume.observe(op)
         output = predict(model, low, op, volume.spacing, batch_size, hard=hard)
         elapsed = perf_counter() - start  # CPU transfer above synchronizes the device.
         scale = intensity(low)
-        metrics = score(output / scale, volume.images / scale, op)
+        metrics = score(
+            output / scale,
+            volume.images / scale,
+            Sampling("M", op.sx, op.sy) if volume.kspace is not None else op,
+        )
         reference_id = hashlib.sha256(volume.images.numpy()).hexdigest()
         rows.append(
             {
@@ -70,6 +74,7 @@ def evaluate(
                 "metrics": metrics,
                 "grid": volume.metadata,
                 "reference_id": reference_id,
+                "observation_id": hashlib.sha256(low.contiguous().numpy()).hexdigest(),
                 "lr_scale": scale.item(),
             }
         )
@@ -90,6 +95,8 @@ def pilot(
         raise ValueError("Oracle diagnostics are restricted to validation cases")
     if op.family == "M" or min(op.sx, op.sy) == 1:
         raise ValueError("Pilot requires a linear two-axis task")
+    if any(case.kspace_path is not None for case in cases):
+        raise ValueError("RSS coil combination is nonlinear. Use image-only cases for the pilot")
     baseline.eval()
     if relay is not None:
         relay.eval()

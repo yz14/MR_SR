@@ -1,0 +1,11 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "baseline.json",
+  "experiment": {
+    "name": "no_auxiliary",
+    "description": "只关闭分量辅助监督"
+  },
+  "loss": {
+    "auxiliary": 0.0
+  }
+}
