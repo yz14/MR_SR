@@ -7,9 +7,15 @@
   <link rel="stylesheet" href="flow/controls.css">
   <link rel="stylesheet" href="flow/style.css">
   <!-- Classic deferred scripts also work when this page is opened via file://. -->
+  <link rel="stylesheet" href="flow/experiment.css">
+  <script defer src="flow/catalog.js"></script>
+  <script defer src="flow/experiment.js"></script>
+  <script defer src="flow/panel.js"></script>
   <script defer src="flow/pipeline.js"></script>
   <script defer src="flow/plans.js"></script>
   <script defer src="flow/controls.js"></script>
+  <script defer src="models/shared/diagrams.js"></script>
+  <script defer src="flow/preview.js"></script>
   <script defer src="flow/page.js"></script>
 </head>
 <body>
@@ -44,32 +50,47 @@
     </div>
   </header>
   <noscript>请启用 JavaScript 以查看交互流程图。</noscript>
-  <p id="load-warning" role="alert" hidden>页面资源未完整加载，请确认同目录下的 flow 文件夹完整。</p>
+  <p id="load-warning" role="alert" hidden>页面资源未完整加载，请确认flow 和 models/shared 目录完整。</p>
   <main class="wrap" id="workflow" hidden>
     <div class="sr-only" id="status" role="status"></div>
-    <details id="setup">
-      <summary class="start">
-        <span class="inline">
+    <section class="setup-zone" id="setup">
+      <details id="acquisition">
+        <summary class="strip">
           <span class="heading"><b>1</b>读取一例</span>
-          <span class="lead" data-text="input"></span>
-          <code data-text="sourceShape"></code>
-        </span>
-        <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
-        <span class="inline">
-          <span class="heading"><b>2</b>当前退化任务</span>
-          <span class="lead" data-text="taskLabel"></span>
-          <strong class="dim" data-text="reduction"></strong>
-        </span>
-        <span class="more">说明<svg aria-hidden="true"><use href="#chevron"/></svg></span>
-      </summary>
-      <dl class="notes" data-notes="setupNotes"></dl>
-    </details>
+          <span class="device">CPU</span><span class="lead" data-text="input"></span>
+          <span class="example-shape">示例 <code data-text="sourceShape"></code></span>
+          <span class="io" data-text="readMode"></span>
+          <span class="more">说明<svg aria-hidden="true"><use href="#chevron"/></svg></span>
+        </summary>
+        <dl class="notes" data-notes="setupNotes"></dl>
+      </details>
+      <div class="transform" id="transform">
+        <div class="geo-heading">
+          <strong>整例几何增强</strong>
+          <span class="device" data-text="prepDevice"></span>
+          <span class="transfer" id="whole-transfer"></span>
+        </div>
+        <div id="geo-steps"></div>
+        <div class="geo-end"><span data-text="geometryLabel"></span>
+          <button type="button" data-edit="flipX" id="adjust-geo">调整概率</button>
+        </div>
+      </div>
+      <div class="strip task-strip">
+        <h2 class="heading"><b>2</b>退化任务</h2>
+        <span class="lead" data-text="taskLabel"></span>
+        <span class="tag" data-text="cutoffText" id="cutoff-summary"></span>
+        <strong class="dim" data-text="reduction"></strong>
+        <button type="button" data-draw hidden>换一例</button>
+      </div>
+    </section>
 
     <details id="observation" class="fork">
       <summary class="lanes">
         <span class="panel blue">
           <span class="bar">
             <span class="heading"><b>3A</b>生成低清图 LR</span>
+            <span class="device" data-text="prepDevice"></span>
+            <span class="chunk" id="chunks"></span>
             <code id="lr-size" data-text="lrVolume"></code>
             <span class="more">参数<svg aria-hidden="true"><use href="#chevron"/></svg></span>
           </span>
@@ -96,8 +117,10 @@
       <summary>
         <span class="strip">
           <span class="heading"><b>4</b>分批与归一化</span>
+          <span class="device" data-text="prepDevice"></span>
           <span class="lead" data-text="normalization"></span>
-          <strong class="dim">整例 S 层 → 单批 N 层</strong>
+          <span id="batch-transfer" class="transfer"></span>
+          <strong class="dim" id="batch-count"></strong>
           <span class="more">公式<svg aria-hidden="true"><use href="#chevron"/></svg></span>
         </span>
         <span class="lanes shapes">
@@ -113,6 +136,7 @@
         <span class="panel blue">
           <span class="bar">
             <span class="heading"><b>5A</b><span data-text="liftTitle"></span></span>
+            <span class="device" data-text="modelDevice"></span>
             <span class="tag" data-text="liftKind"></span>
             <span class="dim" data-text="liftSize"></span>
             <span class="more">参数<svg aria-hidden="true"><use href="#chevron"/></svg></span>
@@ -132,6 +156,14 @@
       <span class="tag random" id="crop-random">逐批随机</span>
       <span class="lead" data-text="cropText"></span>
       <code data-text="baseShape"></code>
+    </section>
+    <section class="debug-strip" id="debug-step">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="4"/></svg>
+      <strong>人工核对</strong>
+      <span data-text="debugText"></span>
+      <div id="debug-mini" aria-hidden="true"></div>
+      <button id="debug-config" data-edit="pairs" type="button">设置对数</button>
+      <button id="view-preview" type="button" data-text="debugAction"></button>
     </section>
     <section class="lanes" id="prediction" aria-label="模型预测与高清参考">
       <div class="predict blue">
@@ -165,6 +197,7 @@
         <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
         <span class="inline">
           <span class="heading"><b>9</b><span data-text="updateTitle"></span></span>
+          <span class="device" data-text="modelDevice"></span>
           <span class="lead" data-text="update"></span>
         </span>
         <span class="more">公式<svg aria-hidden="true"><use href="#chevron"/></svg></span>

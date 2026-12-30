@@ -2,6 +2,8 @@
 
 [IP-001 方案](docs/quick_guides/IP-001_横纵双路径接力_quick_guide.md)研究同一张切片上的横纵恢复顺序。按配置管理训练和验证见 [JSON 实验指南](configs/README.md)。原有训练、评测与数据检查入口 `python -m scripts.sr` 继续可用。[代码地图](docs/atlas/INDEX.md)列出扩展入口。[公共实验约定](docs/05_公共实验设计与先导验证记录.md)见 E01 和 E02。
 
+在浏览器中打开[训练流程](docs/流程.html)或 [IP-001 模型架构](docs/models/IP-001/index.html)，选择实验或载入本地 JSON，即可离线查看增强、设备流转、输入尺寸和模型参数。[页面使用说明](docs/flow/README.md)介绍了如何核对真实训练样本。
+
 ## 用一个配置启动实验
 
 从仓库根目录运行。以下两条命令分别检查 [IP-001 完整配置](configs/IP-001/baseline.json) 和运行 [单层小模型测试](configs/smoke/ip001.json)，需要已规整的 IXI T1 训练集和验证集。训练完整配置时去掉第一条命令的 `--check`。

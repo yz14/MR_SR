@@ -11,6 +11,7 @@ const ModelPage = (() => {
     if (available.length === 1) id('plan').closest('label').hidden = true;
     FlowControls.bind(available, (plan, selection) => {
       const view = describe(plan, selection);
+      for (const btn of content.querySelectorAll('[data-draw]')) btn.hidden = !view.randomized;
       document.title = plan.name + ' · ' + plan.label + ' | 模型架构';
       id('model-title').textContent = plan.name;
       id('model-subtitle').textContent = plan.label;

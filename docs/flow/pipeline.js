@@ -1,14 +1,27 @@
-// Pure view data for the current --datasets training path. No DOM or I/O.
+// Pure view data. All plans use the same sampling grid and device decisions.
 const InPlaneFlow = (() => {
   'use strict';
-
-  const grid = (h, w) => `${h} × ${w}`;
-  const shape = (n, h, w, channels = 1) => `[${n}, ${channels}, ${h}, ${w}]`;
-  // Sampling._project keeps 2 * scale * |k| < length, evaluated on the active grid.
-  const cutoff = (length, scale) => Math.ceil(length / (2 * scale)) - 1;
+  const grid = (h, w) => h + ' × ' + w;
+  const shape = (n, h, w, channels = 1) => '[' + [n,channels,h,w].join(', ') + ']';
+  const pct = value => Number((value * 100).toFixed(4)) + '%';
+  const transforms = ['左右翻转','上下翻转','逆时针 90°'];
+  // First excluded bin is ceil(LR_size * c / 2). Keep exact decimal edges
+  // such as 0.14 × 100 / 2 out of the passband, just like frequency_limit().
+  function cutoff(length, scale, c=1) {
+    const [digits, exponent] = String(c).split('e');
+    const places = (digits.split('.')[1]?.length || 0) - Number(exponent || 0);
+    const numerator = BigInt(length) * BigInt(digits.replace('.',''));
+    return Number((numerator - 1n) / (BigInt(2*scale) * 10n ** BigInt(places)));
+  }
+  const range = limit => limit ? '−' + limit + '～+' + limit : '仅 0';
+  function bands(height,width,sx,sy,c) {
+    const x = sx > 1 ? range(cutoff(width,sx,c)) : '';
+    const y = sy > 1 ? range(cutoff(height,sy,c)) : '';
+    return x && y && x !== y ? '横 ' + x + ' · 纵 ' + y : x || y;
+  }
   const choices = {
     source: { label: '数据与退化', type: 'select', options: [
-      ['F', 'F　幅度图频域截断'], ['B', 'B　幅度图方块平均'], ['K', 'K　真实复数频谱截断']
+      ['F', 'F　幅度图频域截断'], ['B', 'B　幅度图分块平均'], ['K', 'K　真实复数频谱截断']
     ] },
     task: { label: '方向', options: [['xy', '双轴 xy'], ['x', '横向 x'], ['y', '纵向 y']] },
     scale: { label: '倍率', options: [['2', '×2'], ['4', '×4']] },
@@ -16,52 +29,83 @@ const InPlaneFlow = (() => {
   };
 
   function geometry(plan, selection) {
-    const {source, task: axis} = selection;
-    const side = plan.side;
-    const scale = Number(selection.scale);
-    const patch = Number(selection.patch);
-    const sx = axis.includes('x') ? scale : 1;
-    const sy = axis.includes('y') ? scale : 1;
-    const h = side / sy, w = side / sx;
-    const limit = cutoff(side, scale);
+    const v = selection;
+    const {source,task:axis} = v;
+    const sample = FlowExperiment.sample(v);
+    const {x,y,H,W,cutoff:c,flips} = sample;
+    const raw = source === 'K', block = source === 'B';
+    const patch = Number(v.patch);
+    const sx = axis.includes('x') ? x : 1;
+    const sy = axis.includes('y') ? y : 1;
+    const h = H/sy, w = W/sx;
+    const nh = patch || H, nw = patch || W;
+    const beforeH = flips[2] ? W : H, beforeW = flips[2] ? H : W;
+    const onGPU = v.device === 'gpu' && !raw;
+    const modelDevice = v.device === 'cpu' ? 'CPU' : 'GPU';
+    const noise = v.noiseMax > 0 && v.noiseP > 0;
+    const randomCut = !block && v.range;
+    const axes = {xy:'横 → 纵', x:'横向', y:'纵向'}[axis];
     return {
-      plan, selection, source, axis, scale, patch, side, sx, sy, h, w,
-      raw: source === 'K', block: source === 'B',
-      hrSize: grid(side, side), lrSize: grid(h, w),
-      lrBatch: shape('N', h, w), hrBatch: shape('N', side, side),
-      baseShape: shape('N', patch || side, patch || side),
-      band: `−${limit}～+${limit}`,
-      order: {xy: '先横向、再纵向', x: '仅横向', y: '仅纵向'}[axis],
-      steps: `行步长 ${sy}，列步长 ${sx}`
+      ...sample, plan, selection, v, raw, block, axis, source, patch, sx, sy, h, w, nh, nw,
+      beforeH,beforeW,c,axes,noise,randomCut,scale:FlowExperiment.scaleKey([x,y]),
+      onGPU, modelDevice, prepDevice:onGPU ? 'GPU' : 'CPU',
+      transfer:onGPU ? '整例 HR → GPU' : modelDevice === 'GPU' ? '单批 LR、HR → GPU' : '',
+      hrSize:grid(H,W), lrSize:grid(h,w), lrBatch:shape('N',h,w), hrBatch:shape('N',H,W),
+      baseShape:shape('N',nh,nw), band:bands(H,W,sx,sy,c),
+      order:{xy:'先横向、再纵向',x:'仅横向',y:'仅纵向'}[axis],
+      steps:'行步长 ' + sy + '，列步长 ' + sx,
+      precision:v.precision.toUpperCase(),
+      taskMode:v.dualOnly ? '仅 xy' : '三任务等权',
+      geometryActive: !raw && !!(v.flipX || v.flipY || v.rotate),
+      spacing:flips[2] ? [0.8,0.5] : [0.5,0.8]
     };
   }
 
-  function setup({raw, side, axis, scale, hrSize, lrSize}) {
-    const direction = {xy: '双轴 xy', x: '横向 x', y: '纵向 y'}[axis];
-    const change = {xy: '宽、高各', x: '宽度', y: '高度'}[axis];
+  function setup(g) {
+    const {v,raw,axis,hrSize,lrSize,beforeH,beforeW,flips} = g;
+    const direction = {xy:'双轴 xy',x:'横向 x',y:'纵向 y'}[axis];
+    const dims = grid(beforeH,beforeW);
+    const rotate = flips[2] ? ' · 交换 H/W 与 dx/dy' : '';
+    const mode = v.scales.length ? '随机' : v.swap ? (g.swapped ? '本例换轴' : '本例原轴') : '固定';
+    const applied = transforms.filter((_,i) => flips[i]).join(' → ');
     return {
-      input: raw ? 'train.txt → 复数频谱' : 'train.txt → 高清幅度图',
-      sourceShape: shape('S', side, side, raw ? 'C' : 1),
-      taskLabel: `${direction} · 固定 ×${scale}`,
-      reduction: `${hrSize} → ${lrSize}`,
-      setupNotes: [
-        ['读取路径', '按 datasets/数据集名/splits/train.txt 读取一例。' + (raw
-          ? '从 kspace/*.h5 或复数 .npy 读取频谱，C 是线圈数。'
-          : '从 imgs/*.nii.gz 读取高清幅度图和像素间距。') + '同名 K 空间优先，分割标签暂不参与训练。'],
-        ['张量维度', '按 [层数, 通道数, 高, 宽] 标注。S 是本次读取的切片总数，N 是当前批次的切片数。网格图示意同一视野下的相对采样密度。'],
-        ['退化任务', `默认每例都生成 x、y、xy 三组 LR。图中展示${direction} 任务，${change}缩小至原来的 1/${scale}，切片数不变。`]
+      input:raw ? '多线圈 K 空间' : '高清幅度图 HR',
+      sourceShape:shape('S',beforeH,beforeW,raw ? 'C' : 1),
+      readMode:(v.csv ? 'CSV 清单' : raw ? 'HR 缓存优先' : '切片缓存优先') + (v.central ? ' · 中央 ≤ ' + v.central + ' 层' : '') +
+        (v.prefetch ? ' · 预读下一例' : ''),
+      taskLabel:direction + ' · ' + mode + ' ' + FlowExperiment.showScale(g.scale),
+      reduction:hrSize + ' → ' + lrSize,
+      geometryLabel:raw ? '原始 K 空间 · 跳过' : g.geometryActive ?
+        (applied || '本例未触发') + rotate : '未开启',
+      transforms:transforms.map((name,index) => ({name,prob:[v.flipX,v.flipY,v.rotate][index],active:flips[index]})),
+      setupNotes:[
+        ['读取路径', (v.csv ? '按 CSV 清单读取选中序列。' : '按 datasets/数据集名/splits/train.txt 读取一例。' +
+          (raw ? '从 kspace/*.h5 或复数 .npy 读取频谱，C 为线圈数。命中 HR 缓存后仍需原始频谱生成 LR。' :
+            '优先读取有效切片缓存，否则从 imgs/*.nii.gz 读取高清幅度图与像素间距。同名 K 空间优先。') +
+          '分割标签暂不参与重建损失。') +
+          (v.prefetch ? '多例时 CPU 后台最多预读下一例，采样顺序不变。' : '当前同步读取。')],
+        ['张量维度','按 [层数, 通道数, 高, 宽] 标注。S 为' +
+          (v.central ? '选中的中央切片数，最多 ' + v.central + ' 层' : '整例层数') +
+          '，N 为当前批实际层数。示例矩阵 ' + dims + ' 按倍率与窗口对齐，实际尺寸来自影像。网格示意相同视野下的采样密度。'],
+        ['几何增强',raw ? '不翻转、不旋转。保留原采集方向与间距，避免幅度图与复数观测错位。' :
+          '整例依次独立抽取左右翻转、上下翻转、逆时针 90° 旋转。所有切片和任务共享变换，标签同步。旋转交换高宽和 dx、dy。' +
+          '示例间距 (0.5, 0.8) → (' + g.spacing.join(', ') + ') mm。'],
+        ['退化任务',(v.dualOnly ? '仅训练 xy。' : '每例为同组切片生成 x、y、xy 三组 LR，此处展示其中一组。') +
+          (v.scales.length ? '每例从 ' + v.scales.join('、') + ' 倍中抽一个等向倍率。' :
+            v.swap ? '每例以 50% 概率交换两轴倍率，图像方向不变。' : '使用固定横纵倍率。') +
+          '当前 [sx, sy] = [' + g.sx + ', ' + g.sy + ']，未退化轴保持原样。'],
+        ['设备路径',g.onGPU ? 'CPU 读取干净影像，每例一次传到 GPU。几何增强、退化、加噪、配对归一化与训练都在 GPU。' :
+          (raw ? '复数频谱截取、RSS 合成和加噪保留在 CPU。' : 'CPU 处理整例退化、加噪和配对归一化。') +
+          (g.modelDevice === 'GPU' ? '按批传到 GPU，再升网格、裁块、前向和更新。' : '模型也在 CPU 上运行。')]
       ]
     };
   }
 
-  // Both reduction and lifting use this low-pass operation, independently per axis.
   function filter(g) {
-    const axes = {xy: '横 → 纵', x: '横向', y: '纵向'}[g.axis];
-    return {
-      name: '低通滤波', summary: `${axes} · FFT → 保留 ${g.band} → IFFT 取实部`,
-      short: `低通 ${g.band}`,
-      detail: `${g.order}，每个退化轴分别做 FFT，将频率索引 ${g.band} 以外的分量置零，再做 IFFT 取实部。保留正负号，尺寸仍为 ${g.hrSize}。`
-    };
+    return {name:'低通滤波',
+      summary:g.axes + ' · FFT → 保留 ' + g.band + ' → IFFT 取实部',
+      short:'低通 ' + g.band, kind:g.randomCut ? '每例随机' : '',
+      detail:g.order + '，沿每个退化轴做 FFT，保留 ' + g.band + '，其余置零。IFFT 取实部，保留正负号，仍为 ' + g.hrSize + '。'};
   }
 
   function magnitudeSteps(g) {
@@ -78,15 +122,17 @@ const InPlaneFlow = (() => {
 
   function kspaceSteps(g) {
     // Unlike F, truncate() directly slices an h-by-w rectangle of complex samples.
-    const range = length => {
-      const first = Math.floor(g.side / 2) - Math.floor(length / 2);
+    const range = (length,side) => {
+      const first = Math.floor(side / 2) - Math.floor(length / 2);
       return `${first}～${first + length - 1}`;
     };
     const divisor = Math.sqrt(g.sx * g.sy);
     const factor = Number.isInteger(divisor) ? `= ${divisor}` : `≈ ${divisor.toFixed(4)}`;
     return [
       { name: '中心截频', summary: `各线圈同步截取 · ${g.hrSize} → ${g.lrSize}`,
-        detail: `索引从 0 开始。保留行索引 ${range(g.h)}、列索引 ${range(g.w)} 的中心矩形，输出 ${shape('S', g.h, g.w, 'C')}。` },
+        detail: `索引从 0 开始。保留行索引 ${range(g.h,g.H)}、列索引 ${range(g.w,g.W)} 的中心矩形，输出 ${shape('S', g.h, g.w, 'C')}。` },
+      ...(g.c < 1 ? [{name:'带外置零',summary:'仅退化轴 · 保留 ' + g.band,
+        kind:g.randomCut ? '每例随机' : '',detail:'在截取后的复数矩阵内按当前比例收窄通带，保持 LR 网格与视野。'}] : []),
       { name: '逆变换', summary: '逐线圈 · 中心化二维 IFFT',
         detail: '先将零频移至原点，执行正交归一化的二维 IFFT，再将图像中心移回。' },
       { name: 'RSS 合成', summary: '线圈幅度平方和开方 · C 通道 → 1 通道',
@@ -96,44 +142,57 @@ const InPlaneFlow = (() => {
     ];
   }
 
-  function gaussianNoise({plan}) {
-    const range = `0～${plan.noiseMax * 100}%`;
+  function gaussianNoise({v}) {
+    const limits = v.noiseMin === v.noiseMax ? pct(v.noiseMax) : pct(v.noiseMin) + '～' + pct(v.noiseMax);
     return {
-      name: '高斯加噪', kind: '逐层随机',
-      summary: `σ 为单层干净 LR 绝对峰值的 ${range}`,
-      detail: `噪声均值为 0。每个任务的每层切片独立从 ${range} 均匀抽取比例 u，标准差 σ = u × 该层干净 LR 的最大绝对值。仅向 LR 加噪。`
+      name:'高斯加噪', kind:'每层随机',
+      summary:'概率 ' + pct(v.noiseP) + ' · σ = 干净 LR 单层峰值 × ' + limits,
+      detail:'每个任务、每张切片独立决定是否加噪。触发概率 ' + pct(v.noiseP) +
+        '。σ 为该层干净 LR 最大绝对值乘以' + (v.noiseMin === v.noiseMax ? '固定比例 ' : '均匀抽取的比例 ') +
+        limits + '。只对 LR 叠加零均值高斯噪声。'
     };
   }
 
   function observation(g) {
-    const {plan, raw, side} = g;
+    const {plan,raw,block,v,H,W} = g;
     const degrade = [...plan.degrade(g), ...plan.augment(g)];
-    const refNote = raw ? '逐线圈 IFFT → RSS 合成' : '不做退化或加噪';
+    const cutoffText = block ? '分块平均，无截频' : g.randomCut ?
+      '截止 ' + v.range.map(pct).join('～') + ' · 示例 ' + pct(g.c) :
+      '截止 ' + (g.c === 1 ? 'auto' : pct(g.c));
+    const refNote = raw ? '完整频谱 → IFFT → RSS' : '不做退化，不叠加噪声';
     return {
-      lrVolume: shape('S', g.h, g.w), hrVolume: shape('S', side, side),
-      referenceTitle: raw ? '合成高清图 HR' : '保留高清图 HR',
-      refAction: raw ? '使用完整频谱' : '沿用原始幅度图', refNote, degrade,
-      degradeNotes: [
-        ...degrade.map(op => [op.name, op.detail]),
-        ['高清参考', raw ? '对各线圈的完整频谱做中心化二维 IFFT，再通过 RSS 合成 HR。此路径不截频、不加噪。' : '保留原始网格和像素值。同一层的 HR 和 LR 始终配对。']
+      lrVolume:shape('S',g.h,g.w), hrVolume:shape('S',H,W),
+      referenceTitle:raw ? '合成高清图 HR' : '保留高清图 HR',
+      refAction:raw ? '沿用完整频带' : g.geometryActive ? '与 LR 共用几何变换' : '沿用原始幅度图',
+      refNote, degrade, cutoffText,
+      degradeNotes:[
+        ...degrade.map(op => [op.name,op.detail]),
+        ...(!g.noise ? [['高斯加噪','概率或强度上限为 0，当前关闭。']] : []),
+        ...(!block ? [['截止比例',cutoffText + '。' + (g.randomCut ?
+          '区间内均匀抽一次，同例所有任务共用。' : '') + '收窄频带不改变 LR 尺寸。未退化轴不滤波。']] : []),
+        ...(g.onGPU ? [['分层处理','每次至多 ' + v.chunk + ' 层执行退化和加噪，沿 S 轴合并后再计算整例尺度。分层只减少临时张量，HR 和全部任务的 LR 仍驻留 GPU。']] : []),
+        ['高清参考',raw ? '对各线圈完整频谱做中心化二维 IFFT，再 RSS 合成 HR。可复用有效缓存的干净参考。' :
+          '保留分流前的 HR，同层配对，使用同一几何变换后的 spacing。']
       ]
     };
   }
 
   function batch(g) {
-    const observed = g.plan.noiseMax ? '加噪后的整例 LR' : '整例 LR';
+    const observed = g.noise ? '加噪处理后的整例 LR' : '整例 LR';
     return {
-      normalization: `按任务用${observed} 计算尺度 → 打乱分批 → 配对归一化`,
-      batchNotes: [
-        ['强度尺度', 'x、y、xy 三个任务各自计算一次。', `s_${g.axis} = max(${observed} 的最大绝对值, 10⁻⁸)`],
-        ['配对分批', '仅在当前序列内随机打乱切片索引。按同一组索引取出 LR 和 HR，再同时除以该任务的尺度。最后一批的实际层数 N 可能小于批量上限。']
+      normalization:'按任务用' + observed + ' 计算尺度 → 打乱分批 → 配对归一化',
+      batchNotes:[
+        ['强度尺度',g.v.dualOnly ? '仅对 xy 计算。' : 'x、y、xy 各自计算一次。','s_' + g.axis + ' = max(' + observed + ' 的最大绝对值, 10⁻⁸)'],
+        ['配对分批','只在当前序列内打乱，按相同索引取 LR 与 HR，分别除以该任务的尺度。N ≤ ' +
+          g.v.batch + '，最后一批可能不足。' + (g.onGPU ? '训练批量与 GPU 退化层数独立。' : '')],
+        ['窗口顺序',g.patch ? '每批先抽一组窗口坐标，按双轴倍率对齐，所有任务和切片共用。完整切片升网格后再应用该窗口。' : '使用整图，无需抽取窗口。']
       ]
     };
   }
 
   function liftSteps(g) {
     if (g.block) {
-      const afterRows = grid(g.side, g.w);
+      const afterRows = grid(g.H, g.w);
       const ops = [];
       if (g.sy > 1) ops.push({name: '纵向复制', short: `纵向复制 ${g.sy} 次`,
         detail: `每行连续重复 ${g.sy} 次，${g.lrSize} → ${afterRows}。`});
@@ -153,74 +212,92 @@ const InPlaneFlow = (() => {
   function prepare(g) {
     const lift = g.plan.lift(g);
     return {
-      lift, liftTitle: '升回目标网格', liftKind: '固定',
+      lift, liftTitle: '升回目标网格', liftKind: g.randomCut ? '沿用本例截止' : '固定',
       liftSize: `${g.lrSize} → ${g.hrSize}`,
       target: '归一化 HR 已在目标网格，无需插值',
       liftNotes: [
         ...lift.map(op => [op.name, op.detail]),
-        ['成对处理', `底图和监督目标均为 ${g.hrBatch}。先在完整切片上升网格，之后才按窗口裁块。`]
+        ['成对处理', '底图和监督目标均为 ' + g.hrBatch + '。' +
+          (g.patch ? '先在完整切片上升网格，之后才按窗口裁块。' : '当前使用完整切片。')]
       ]
     };
   }
 
   function crop(g) {
-    // crop_window receives the original two-axis operator even for an x- or y-only task.
+    function starts(length, step) {
+      const last = length - g.patch;
+      return last > 2 * step ? '0, ' + step + ', …, ' + last :
+        Array.from({length: last / step + 1}, (_,i) => i * step).join(', ');
+    }
+    const auxiliary = !g.raw && g.plan.cornerTerms && g.v.aux > 0;
     return {
-      cropText: g.patch
-        ? `裁成 ${grid(g.patch, g.patch)}。行、列起点各从 0, ${g.scale}, …, ${g.side - g.patch} 抽取。底图、HR 与可用的辅助目标共用窗口。`
-        : `当前直通，未裁块。底图与 HR 均保留 ${g.hrSize} 整图。`
+      cropText:g.patch ? '裁成 ' + grid(g.patch,g.patch) + '。行起点 ' + starts(g.H,g.y) +
+        '，列起点 ' + starts(g.W,g.x) + '。' + (auxiliary ? '底图、HR 和辅助目标' : '底图与 HR') + '共用窗口。' :
+        '当前直通，未裁块。底图与 HR 均保留 ' + g.hrSize + ' 整图。'
     };
   }
 
   function predict(g) {
     return {
-      model: g.plan.name, modelLabel: g.plan.label,
-      baseLabel: '输入底图', conditions: '附采样条件与目标像素间距',
-      outputShape: g.baseShape, targetShape: g.baseShape
+      model:g.plan.name, modelLabel:g.plan.label,
+      baseLabel:'输入底图', conditions:'附采样条件与目标像素间距',
+      outputShape:g.baseShape, targetShape:g.baseShape,
+      debugText:g.v.pairs ? '首个训练轮次 · 随机保留至多 ' + g.v.pairs + ' 对输入与 HR' : '未开启 · 仅在训练时取样',
+      debugAction:g.v.pairs ? '查看预览' : '预览说明'
     };
   }
 
-  function objective({plan, raw, axis}) {
-    const weight = plan.auxWeight;
+  function objective({plan, raw, axis, v, taskMode}) {
+    const weight = v.aux;
     const aux = !raw && plan.cornerTerms > 0 && weight > 0;
     const terms = axis === 'xy' ? 2 + plan.cornerTerms : 1;
-    const reason = raw ? '真实 K 空间采用非线性 RSS 合成，训练时关闭分量辅助监督。'
-      : plan.cornerTerms ? '当前方案关闭了分量辅助监督。' : '当前对照模型仅输出重建图，不计算分量损失。';
+    const reason = raw ? '真实 K 空间使用非线性 RSS 合成，关闭分量辅助监督。' :
+      plan.cornerTerms ? '当前方案关闭了分量辅助监督。' : '当前对照模型仅输出重建图，不计算分量损失。';
     return {
-      loss: aux ? `重建 L1 + ${weight} × 分量 L1` : raw ? '仅重建 L1 · K 空间关闭辅助监督' : '仅重建 L1',
-      updateTitle: '更新参数', update: '三任务等权 · 每批一次 Adam',
-      lossNotes: [
-        ['重建损失', '对本批 N 张图中所有像素的绝对差取平均，得到一个标量。', 'L_rec = mean(|SR − HR|)'],
-        ['单任务损失', aux
-          ? `辅助损失为当前 ${axis} 任务可监督的 ${terms} 项分量 L1 的平均值。目标从完整的归一化 HR 提取，再取同一窗口。`
-          : reason, aux ? `L = L_rec + ${weight} × L_aux` : 'L = L_rec'],
-        ['反向传播', '将 x、y、xy 的损失各除以 3，依次反向传播并累积梯度，每批使用 Adam 更新一次参数。']
+      loss: aux ? '重建 L1 + ' + weight + ' × 分量 L1' : raw ? '仅重建 L1 · K 空间关闭辅助监督' : '仅重建 L1',
+      updateTitle:'更新参数', update:taskMode + ' · ' + v.optimizer + ' · 初始 LR ' + v.lr +
+        (v.clip ? ' · 裁剪 ' + v.clip : ''),
+      lossNotes:[
+        ['重建损失','对本批 N 张图的所有像素绝对差取平均，得到一个标量。','L_rec = mean(|SR − HR|)'],
+        ['单任务损失',aux ? '当前 ' + axis + ' 任务共 ' + terms + ' 项辅助 L1，取均值。目标从完整归一化 HR 提取' +
+          (+v.patch ? '，再裁同一窗口。' : '。') :
+          reason, aux ? 'L = L_rec + ' + weight + ' × L_aux' : 'L = L_rec'],
+        ['反向传播',(v.dualOnly ? '只反传 xy 的完整损失。' : 'x、y、xy 的损失各除以 3，依次反传并累积。') +
+          (v.precision === 'fp16' ? '使用动态损失缩放，先反缩放梯度。' : '') +
+          (v.clip ? '全局梯度范数上限为 ' + v.clip + '。' : '') + '每批调用一次 ' + v.optimizer + ' 更新。'],
+        ['训练预算',v.epochs + ' 轮 · ' + v.precision.toUpperCase() + ' · ' +
+          (v.scheduler === 'none' ? '固定学习率' : '验证后调度 ' + v.scheduler) + '。混合精度下低精度张量做 FFT 前提升至 FP32。']
       ]
     };
   }
 
-  function reference({plan}) {
+  function reference({plan,v,raw,block}) {
     return {
-      evaluation: '固定方向与倍率，关闭随机加噪和训练裁块。整图预测后与同尺度 HR 计算 NRMSE、PSNR 和 SSIM，按患者汇总，不更新参数。只有 LR 时，推理在输出 SR 后结束。',
-      parameters: [
-        ['训练入口', `示例对应 --datasets 和 --model ${plan.id}。默认 --scale 2 2，控件只切换展示。--dual-only 仅训练双轴任务，直接用该任务的损失更新。`],
-        ['截频规则', 'F 按轴保留满足 2 × 倍率 × |频率索引| < 轴长 的频率。截止位置不随机浮动，倍率为 1 的轴不滤波。K 先截取中心矩形，升网格时对合成幅度图使用 F 的低通滤波。'],
-        ['随机倍率', '--train-scales 2 4 每例随机选择 ×2 或 ×4。--swap-axes 以 50% 概率交换两轴的不等倍率。两项互斥。'],
-        ['增强与监督', '--noise-max 0 关闭噪声，--auxiliary 0 关闭分量辅助监督。--patch 64 开启裁块，三个任务共用按双轴倍率对齐的窗口。'],
-        ['序列与批次', '默认读取完整序列。使用 --central 时，S 只统计实际读取的中心层。--batch-size 指定每批最多取多少层。']
+      evaluation:'固定倍率 ' + FlowExperiment.showScale(v.scale) + (block ? '' : '、截止 ' + pct(v.cutoff)) +
+        '，关闭几何增强、随机退化、加噪和裁块。整图预测后与同尺度 HR 计算 NRMSE、PSNR 和 SSIM，按患者汇总，不更新参数。只有 LR 时，推理在输出 SR 后结束。',
+      parameters:[
+        ['训练入口','main.py --config 实验.json。旧入口 --datasets 与 --model ' + plan.id +
+          ' 仍可用。图示不改动训练文件。K 表示真实复数数据，配置使用 family F。'],
+        ['截频规则','F 逐轴保留 2 × 倍率 × |k| < 轴长 × c，auto 对应 c = 1。K 先截中心矩形，c < 1 时通带外置零，升网格时对 RSS 幅度图使用 F 低通。B 不使用截止比例。'],
+        ['倍率设置','固定倍率对应 --scale 2 2 等参数。random_scales（--train-scales 2 4）每例随机选择一个等向倍率，swap_axes（--swap-axes）以 50% 概率交换两轴倍率。两项互斥。'],
+        ['增强与监督','--noise-max 0 关闭噪声，--auxiliary 0 关闭分量辅助监督。--patch 64 开启同窗裁块，窗口按原双轴倍率对齐。--dual-only 只训练 xy。'],
+        ['序列与批次','--central 可限定中央层数。--batch-size 限定每批层数。' +
+          (raw ? '原始复数观测使用 CPU。' : 'GPU 分层处理由 preprocessing.chunk_slices 控制。')],
+        ['页面示例','配置给出随机分布，换一例仅演示一种可能结果。实际抽样与图像需查看运行目录的 input_preview.json 和 input_preview.html。']
       ],
-      links: [
-        ['训练参数', '../scripts/sr.py'], ['数据读取与强度尺度', '../src/data/volumes.py'],
-        ['退化与升网格', '../src/operators.py'], ['复数 K 空间', '../src/data/kspace.py'],
-        ['训练与损失', '../src/training.py'], ['当前模型', plan.file], ['评测', '../src/evaluation.py']
+      links:[
+        ['图示使用说明','flow/README.md'],['实验配置','../configs/README.md'],['参数定义','../src/config/settings.py'],['旧命令行','../scripts/sr.py'],
+        ['数据与强度尺度','../src/data/volumes.py'],['在线增强与预读','../src/data/online.py'],
+        ['退化与升网格','../src/operators.py'],['复数 K 空间','../src/data/kspace.py'],
+        ['人工预览','../src/input_preview.py'],['训练与损失','../src/training.py'],['当前模型',plan.file],['评测','../src/evaluation.py']
       ]
     };
   }
 
   const defaults = {
-    side: 256, noiseMax: 0.01, auxWeight: 0.1, choices, geometry,
+    choices, geometry,
     degrade: g => g.raw ? kspaceSteps(g) : magnitudeSteps(g),
-    augment: g => g.plan.noiseMax ? [gaussianNoise(g)] : [],
+    augment: g => g.noise ? [gaussianNoise(g)] : [],
     lift: liftSteps,
     stages: {setup, observation, batch, prepare, crop, predict, objective, reference}
   };
@@ -231,5 +308,5 @@ const InPlaneFlow = (() => {
     return Object.assign({}, context, ...stages);
   }
 
-  return {defaults, describe, shape, grid, cutoff, gaussianNoise};
+  return {defaults, describe, shape, grid, cutoff, bands, pct, gaussianNoise, transforms};
 })();

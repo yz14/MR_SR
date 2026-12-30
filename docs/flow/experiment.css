@@ -1,0 +1,232 @@
+/* Shared experiment toolbar and editor. Loaded after both pages' own styles. */
+.top .wrap { padding-block: 13px 11px; }
+.mast { gap: 16px; flex-wrap: wrap; }
+.legend { padding-left: 16px; gap: 12px; }
+.profile, .toolbar-actions, .settings-actions, .preview-head { display: flex; align-items: center; gap: 8px; }
+.profile { gap: 12px; }
+.profile select { max-width: 186px; }
+.top select, .top button { height: 35px; border-color: #cedaea; }
+.toolbar { display: flex; gap: 8px; align-items: center; margin-top: 11px; flex-wrap: wrap; }
+#controls { display: flex; gap: 10px clamp(12px,1.4vw,24px); flex-wrap: wrap; align-items: center; }
+#controls .picker, #controls .choice { width: auto; gap: 7px; font-size: 13px; }
+.segments span { padding-inline: 11px; }
+.toolbar-actions { margin-left: auto; }
+.toolbar-actions #expand { position: static; white-space: nowrap; }
+.load-config, .settings { color: #1c569c; background: #f4f8ff; font-weight: 600; }
+.load-config::before { content: "↥"; font: 600 19px/1 system-ui; }
+.settings::before { content: ""; width: 15px; height: 14px; background: radial-gradient(circle at 30% 25%, currentColor 2px, transparent 2.5px),radial-gradient(circle at 70% 75%,currentColor 2px, transparent 2.5px),linear-gradient(currentColor,currentColor) 0 25%/100% 1.5px no-repeat,linear-gradient(currentColor,currentColor) 0 75%/100% 1.5px no-repeat; }
+.revert { color: var(--amber); background: #fff8eb; }
+.settings.changed { color:var(--amber); background:#fff8eb; }
+.import-message, .form-error, #preview-error { color: #a23229; font-size: 14px; overflow-wrap: anywhere; }
+.import-message { margin-top: 8px; }
+.run-context { margin-left: auto; color: #55478f; font-size: 13px; }
+.intro button, #workflow button { padding: 3px 9px; font-size: 13px; color: #295a9e; background: white; }
+.intro button:hover, #workflow button:hover { background: var(--sky); }
+dialog { border: 1px solid var(--stroke); background: white; color: var(--ink); border-radius: 16px; padding: 21px; width: min(940px,96%); max-height: 94dvh; box-shadow: 0 25px 90px #12234140; }
+dialog::backdrop { background: #14253e59; backdrop-filter: blur(3px); }
+dialog h2 { font-size: 19px; }
+dialog p { color: var(--muted); margin: 8px 0 13px; font-size: 13px; }
+.settings-form { display: block; }
+.settings-dialog .config-key { font-size: 12px; font-weight: 500; color: var(--blue); margin-right: auto; white-space: normal; overflow-wrap: anywhere; }
+.setting-groups { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; max-height: 65dvh; overflow-y: auto; padding: 3px; }
+.setting-groups fieldset { min-width: 0; margin: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 12px; align-content: start; background: #f7f9fd; padding: 12px 14px 15px; border-radius: 10px; border: 1px solid var(--stroke); }
+legend { padding-inline: 6px; font-weight: 650; color: var(--indigo); }
+.field { display: grid; font-size: 13px; color: var(--text); gap: 4px; grid-template-columns: minmax(0,1fr); align-content: end; }
+.field :is(input,select) { width: 100%; min-width: 0; border: 1px solid #cbd6e6; border-radius: 6px; background: white; color: var(--ink); font: 14px system-ui; height: 34px; padding: 5px 8px; appearance: auto; }
+.field :disabled { opacity: .55; }
+.settings-actions { margin-top: 14px; }
+.form-error { margin-right: auto; }
+button.primary { background: #235eb7; color: white; border-color: transparent; }
+button.primary:hover { background: #164e9e; }
+
+/* Entry and one common geometric path before LR and HR split. */
+#workflow { padding-top: 14px; --step-gap: 13px; }
+.setup-zone { border-radius: var(--radius); background: white; box-shadow: var(--shadow); border: 1px solid var(--stroke); }
+#setup .strip { padding-block: 9px; }
+#setup .notes { border-width: 1px 0 0; border-radius: 0; margin: 0; }
+#setup .io { margin-left: auto; color: var(--text); font-size: 13px; }
+#setup code { margin-left: 0; }
+.example-shape { color:var(--muted); font-size:13px; }
+.example-shape code { color:var(--ink); }
+.device, .transfer, .chunk { font-size: 12px; line-height: 1.55; font-weight: 650; color: #475e80; }
+.device { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 5px; background: #edf2f9; }
+.device::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: #7189a8; }
+.device.gpu, .transfer { color: #67469d; }
+.device.gpu { background: #efeafa; }
+.device.gpu::before { background: #8760c9; }
+.transfer:empty, .chunk:empty, #debug-mini:empty { display:none; }
+.transfer:not(:empty) { padding: 2px 8px; border: 1px dashed #beaeda; border-radius: 5px; background: #faf8ff; }
+#setup .task-strip { border-top: 1px solid #e2e9f3; }
+.transform { border-top: 1px solid #e2e9f3; display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; padding: 8px var(--pad); background: #f7f9fe; color: var(--text); font-size: 14px; }
+.transform.disabled { background: #fafbfd; }
+.geo-heading, .geo-item, .geo-end, #geo-steps { display: flex; gap: 7px; align-items: center; }
+.geo-heading { color: var(--ink); gap: 10px; }
+.geo-end { margin-left: auto; color: var(--muted); font-size: 13px; }
+#geo-steps { gap: clamp(12px,1.8vw,28px); }
+.geo-item { position: relative; font-size: 13px; white-space: nowrap; }
+.geo-item + .geo-item::before { content: '→'; color: #879bb7; position: absolute; left: clamp(-21px,-1.4vw,-13px); }
+.geo-item b { color: var(--amber); background: var(--honey); border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+.geo-item.idle, .geo-item.idle b { color: #62738b; }
+.geo-item.idle b { background: var(--soft); }
+.geo-item.applied { font-weight: 650; color: var(--blue); }
+.geo-icon { display: grid; width: 26px; height: 25px; place-items: center; border: 1px solid #c8d4e5; border-radius: 5px; background: white; }
+.geo-icon::before { content: ""; width: 17px; height: 17px; background: radial-gradient(circle at 77% 20%,#d88d39 2px,transparent 2.5px),linear-gradient(#708ac4,#708ac4) 12% 0/35% 95% no-repeat,linear-gradient(#708ac4,#708ac4) 50% 100%/90% 34% no-repeat; }
+.flip-x::before { transform: scaleX(-1); }
+.flip-y::before { transform: scaleY(-1); }
+.rotate-90::before { transform: rotate(-90deg); }
+.idle .geo-icon { filter: grayscale(.85); }
+.applied .geo-icon { border-color: #8aaee0; background: #e7f1ff; }
+#workflow .bar .device { background: #ffffffc9; }
+#workflow .finish { grid-template-columns: 1fr 28px 1.25fr auto; }
+#workflow .finish .inline { gap: 5px 10px; }
+#workflow .reference-text { overflow-wrap: anywhere; }
+#workflow .chain { gap: clamp(12px,2.4vw,44px); }
+#workflow .operation-mini { gap: clamp(10px,1.8vw,30px); }
+
+/* The preview is a tap on the two streams, never another numbered step. */
+.debug-strip { background: #f8fafd; border: 1px dashed #b8c8dc; display:flex; align-items:center; flex-wrap:wrap; gap: 5px 12px; padding: 5px var(--pad); border-radius: 10px; font-size: 13px; color: var(--muted); }
+.debug-strip.enabled { color: #805016; background: #fff9ed; border-color: #dbb980; }
+.debug-strip svg { margin-right: -5px; }
+#debug-config { margin-left: auto; }
+#workflow .debug-strip button { padding-block: 2px; }
+#debug-mini { display: grid; grid-template-columns: repeat(var(--count), 22px); gap: 2px; }
+#debug-mini svg { width:22px; height:21px; margin:0; }
+#preview-dialog { width:min(94vw,1370px); }
+.preview-head { flex-wrap: wrap; }
+.preview-head strong, .preview-head h2 { margin-right: auto; }
+#preview-dialog .preview-guide { margin-bottom:12px; }
+#preview-scroll { overflow:auto; max-height:62dvh; margin-block: 12px; border-radius: 9px; }
+#preview-scroll table { width:100%; border-spacing: 4px; table-layout: auto; font-size:13px; color:var(--text); }
+#preview-scroll th { white-space: pre-line; text-align:left; line-height:1.55; padding:8px; background:#f1f5fb; font-weight:500; vertical-align: top; min-width:184px; border-radius:6px; overflow-wrap:anywhere; }
+#preview-scroll th:first-child { position:sticky; left:0; min-width:82px; width:82px; vertical-align:middle; text-align:center; font-weight:650; z-index:1; }
+#preview-scroll tbody th { color: var(--blue); background: var(--sky); }
+#preview-scroll tbody tr:nth-child(2) th { color:var(--green); background:var(--mint); }
+#preview-scroll td { border-radius:6px; background:#111c30; text-align:center; }
+#preview-scroll svg, #preview-scroll img { display:block; margin:auto; width:100%; height:clamp(98px,14vw,210px); object-fit:contain; }
+.phantom { stroke:none; background:#111c30; border-radius:4px; }
+#actual-toggle, #delta-toggle { font-size:14px; }
+#preview-scroll .actual-size img { width:auto; height:auto; image-rendering:pixelated; }
+.train-input { display:flex; gap:5px 10px; align-items:center; flex-wrap:wrap; font-size:13px; margin-top:7px; }
+.train-input button { padding:2px 8px; color:var(--blue); font-size:13px; }
+
+@media (max-width:1380px) {
+  .legend { display:none; }
+  #controls { gap: 8px 11px; }
+  #controls .segments span { padding-inline: 7px; }
+  #controls select { padding-inline:8px 24px; }
+  #controls .picker::after { right:10px; }
+  .mast { gap:12px; }
+  .toolbar button { font-size:13px; padding-inline:8px; }
+  #workflow .finish .inline { font-size:13px; }
+}
+@media (max-width:1230px) {
+  .top { position:static; }
+  .toolbar { align-items:center; }
+  .profile select { max-width:165px; }
+  .toolbar-actions { flex-wrap:wrap; }
+  .top .segments span { padding-inline:6px; }
+  .geo-end { margin-left:0; }
+  .transform { justify-content:space-between; }
+}
+@media screen and (min-width:761px) and (max-width:1230px) {
+  .top .toolbar { display:grid; grid-template-columns:auto auto 1fr; gap:8px 12px; justify-items:start; }
+  .top .toolbar #controls { display:contents; }
+  .top #controls .picker { justify-self:start; }
+  .top .toolbar .toolbar-actions { grid-area:2/3; justify-self:end; }
+  .top .toolbar-actions button { padding-inline:6px; font-size:12px; }
+  #geo-steps { gap:21px; }
+  .geo-item + .geo-item::before { left:-17px; }
+}
+@media (max-width:990px) {
+  .mast h1 { font-size:20px; }
+  .mast { display:grid; grid-template-columns: minmax(0,1fr) auto; gap:9px; }
+  .profile { grid-column:2; grid-row:2; }
+  .plan { grid-column:1; grid-row:2; margin:0; justify-self:start; }
+  .mast h1 { grid-row:1; grid-column:1 / -1; }
+  #model-title { margin-left:0; }
+  .mast:has(#return) h1 { margin-left:110px; }
+  #return { grid-row:1; grid-column:1; z-index:1; justify-self:start; }
+  #controls { flex:1; }
+  #controls .picker { grid-column:auto; justify-self:stretch; }
+  .toolbar-actions { align-self:flex-end; }
+  #controls .choice { grid-area:auto; }
+  .toolbar-actions #expand { grid-area:auto; }
+  #workflow .finish { grid-template-columns:1fr 24px 1fr auto; }
+}
+@media (max-width:700px) {
+  .top .wrap { padding-block: 10px; }
+  .mast, #controls { display:flex; flex-wrap:wrap; gap:7px 10px; }
+  .mast h1, .mast:has(#return) h1 { margin:0; }
+  #controls { flex:1 1 100%; justify-content:space-between; }
+  .profile { width:100%; }
+  .profile label { flex:1; }
+  .profile select { flex:1; min-width:0; max-width:none; }
+  .toolbar { gap:8px; }
+  .top .segments span { padding-inline:8px; }
+  .toolbar-actions { width:100%; justify-content:flex-end; }
+  .top .picker { font-size:13px; }
+  #workflow .finish { grid-template-columns:1fr auto; }
+  #workflow .finish .inline { grid-column:1; }
+  #workflow .finish .more { grid-column:2; grid-row:1 / 3; }
+  #setup .io { margin-left:0; }
+  #geo-steps { flex-wrap:wrap; gap:6px 19px; }
+  .geo-end { margin-inline:0; width:100%; justify-content:space-between; }
+  .transform { gap:7px; }
+  .geo-item { gap:4px; }
+  .geo-item + .geo-item::before { display:none; }
+  .geo-icon { width:21px; height:22px; }
+  #workflow .debug-strip { gap:6px 10px; }
+  #workflow .debug-strip > span { order:2; width:100%; }
+  #workflow .reference { flex-direction:row; }
+  #workflow .chain { gap:8px; }
+  #workflow .operation-mini { gap:6px; }
+  .setting-groups { grid-template-columns:1fr; }
+  .setting-groups fieldset { padding:10px; }
+  dialog { padding:14px; max-width:96%; }
+  .run-context { margin-left:0; }
+}
+@media screen and (max-width:500px) {
+  .settings-actions { flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+  .settings-actions code, .settings-actions .form-error:not(:empty) { width:100%; }
+  #preview-title { font-size:16px; }
+  #preview-dialog button { font-size:12px; padding:6px; }
+  .preview-head { gap:5px; }
+  .preview-head #close-preview { margin-left:auto; }
+  #controls { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 8px; }
+  #controls label:has(#source) { grid-column:1 / -1; }
+  #controls #task { grid-area:2 / 1 / 3 / 2; }
+  #controls #scale, #controls label:has(#scale) { grid-area:2 / 2 / 3 / 3; }
+  #controls #patch, #controls label:has(#patch) { grid-area:3 / 1 / 4 / 2; }
+  #controls .picker { min-width:0; }
+  #controls .picker select { flex:1; min-width:0; }
+  #controls label:has(#device) { grid-area:3 / 2 / 4 / 3; }
+  #controls .picker, #controls .choice { font-size:12px; gap:4px; }
+  #controls .segments span { padding-inline:5px; }
+  #controls .segments label { white-space:nowrap; }
+  .top .toolbar-actions { gap:6px; }
+  .top .toolbar-actions button { font-size:12px; }
+  .top .toolbar-actions button svg { display:none; }
+  #controls .picker select { padding-inline:7px 21px; }
+  #controls .picker::after { right:8px; }
+  #controls .picker:has(#device) { max-width:145px; }
+  .geo-item { font-size:12px; }
+  #geo-steps { gap:6px 9px; }
+  #setup .strip .lead { flex-basis:auto; order:0; }
+  #setup .strip .heading { flex:0 0 auto; }
+  .top .profile { gap:6px; }
+  .profile button { padding-inline:8px; font-size:13px; }
+}
+@media (max-width:389px) {
+  #controls { display:flex; }
+  #controls .choice, #controls .picker { flex:auto; }
+  #controls .picker:has(#device) { max-width:100%; }
+  #controls #task { flex-basis:100%; }
+}
+@media print {
+  .toolbar-actions, .profile button, #workflow button, .intro button, .train-input button { display:none; }
+  .setup-zone, .debug-strip { break-inside: avoid; }
+  #workflow .finish { grid-template-columns:1fr 24px 1fr auto; }
+  .profile, .toolbar,#controls { gap:6px; }
+  .top .wrap { padding:0; }
+  #workflow { gap:10px; }
+}

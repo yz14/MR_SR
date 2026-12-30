@@ -51,6 +51,8 @@
   width: clamp(45px, 3.9vw, 58px); border-radius: 7px;
 }
 .network-link:hover { background: #ffffffda; }
+.network-link { grid-template-columns: minmax(0, 1fr); }
+.network-link .layers { max-width: 100%; }
 .call { flex: 1; justify-content: space-between; gap: 6px; color: var(--ink-band); text-align: left; border: 0; padding: 13px 12px 13px 7px; font-size: 15px; }
 .call:hover { background: none; color: var(--ink-band); }
 .call strong { display: flex; align-items: center; gap: 6px; }

@@ -32,16 +32,20 @@ const ModelDrawing = (() => {
   }
 
   // Stylized, synthetic MR phantom for distinguishing input and prediction.
-  function phantom(id, blurX = 0, blurY = 0) {
+  function phantom(id, blurX = 0, blurY = 0, [flipX,flipY,rotate] = []) {
     const image = svg('svg', {viewBox: '0 0 100 100', class: 'phantom', 'aria-hidden': true});
-    const group = svg('g');
+    // Apply geometry before simulating directional blur on the final axes.
+    const layer = svg('g');
+    const group = svg('g',{transform:'translate(50 50) rotate(' + (rotate ? -90 : 0) +
+      ') scale(' + (flipX ? -1 : 1) + ' ' + (flipY ? -1 : 1) + ') translate(-50 -50)'});
     if (blurX || blurY) {
       const filter = svg('filter', {id, x: '-20%', y: '-20%', width: '140%', height: '140%'});
-      filter.append(svg('feGaussianBlur', {stdDeviation: blurX + ' ' + blurY}));
+      filter.append(svg('feGaussianBlur', {stdDeviation: Math.min(blurX,9) + ' ' + Math.min(blurY,9)}));
       image.append(filter);
-      group.setAttribute('filter', 'url(#' + id + ')');
+      layer.setAttribute('filter', 'url(#' + id + ')');
     }
-    image.append(group);
+    layer.append(group);
+    image.append(layer);
     const ellipse = (x, y, rx, ry, fill, angle = 0) =>
       group.append(svg('ellipse', {cx: x, cy: y, rx, ry, fill, transform: 'rotate(' + angle + ' ' + x + ' ' + y + ')'}));
     ellipse(50, 50, 35, 44, '#e0e7f3');
@@ -60,18 +64,18 @@ const ModelDrawing = (() => {
   }
 
   // A center-shifted projection mask. An untouched axis has no outer strips.
-  function spectrum(band, size, sx, sy) {
+  function spectrum(band, height, sx, sy, cutoff = 1, width = height) {
     const tile = svg('svg', {viewBox: '0 0 100 100', class: 'tile', 'aria-hidden': true});
-    function intervals(s) {
+    function intervals(s, size) {
       if (s === 1) return [[0,100,false]];
-      const radius = InPlaneFlow.cutoff(size, s), step = 100 / size;
-      const a = (size / 2 - radius) * step, b = (size / 2 + radius + 1) * step;
+      const radius = InPlaneFlow.cutoff(size, s, cutoff), step = 100 / size;
+      const a = (Math.floor(size / 2) - radius) * step, b = (Math.floor(size / 2) + radius + 1) * step;
       return [[0,a,true], [a,b-a,false], [b,100-b,true]];
     }
-    for (const [x,width,hx] of intervals(sx)) {
-      for (const [y,height,hy] of intervals(sy)) {
+    for (const [x,w,hx] of intervals(sx,width)) {
+      for (const [y,h,hy] of intervals(sy,height)) {
         const key = hy ? (hx ? 'c' : 'v') : (hx ? 'u' : 'b');
-        tile.append(svg('rect', {x,y,width,height,fill: key === band ? 'currentColor' : 'var(--blank)'}));
+        tile.append(svg('rect', {x,y,width:w,height:h,fill: key === band ? 'currentColor' : 'var(--blank)'}));
       }
     }
     return tile;
@@ -80,6 +84,9 @@ const ModelDrawing = (() => {
   // Example of a constant, x-only, y-only or separable zero-mean block pattern.
   function blockPattern(band, sx, sy) {
     const tile = svg('svg', {viewBox: '0 0 100 100', class: 'tile', 'aria-hidden': true});
+    // Patterns are signs, not measured pixels. Cap the illustrative SVG density.
+    sx = Math.min(sx, 16);
+    sy = Math.min(sy, 16);
     const step = 100 / Math.max(sx, sy);
     for (let i = 0; i < sy; ++i) {
       for (let j = 0; j < sx; ++j) {

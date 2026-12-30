@@ -3,7 +3,7 @@
   'use strict';
   const {id, element} = ModelPage;
   const {wire, phantom, blockPattern, spectrum, operation, operationChain, residualBlock} = ModelDrawing;
-  const {restorer: network, gateLayers} = RelayView;
+
   const graph = id('graph');
   const description = {
     b: ['底图', 'LR 升网格'],
@@ -13,12 +13,12 @@
   };
 
   function tile(view, band) {
-    const {n, sx, sy} = view;
-    return view.block ? blockPattern(band, sx, sy) : spectrum(band, n, sx, sy);
+    const {nh, nw, sx, sy, c} = view;
+    return view.block ? blockPattern(band, sx, sy) : spectrum(band, nh, sx, sy, c, nw);
   }
 
-  // The symbol and its expansion show the same two convolutions and four blocks.
-  const blocks = Array(network.depth).fill('block');
+  // Cap the miniature only. The labels and expanded layer always use the full configuration.
+  let blocks;
   const restorer = () => ModelDrawing.layers(['conv', ...blocks, 'conv']);
   const symbols = {
     restorer,
@@ -28,16 +28,17 @@
     residual: ModelDrawing.residualMap
   };
 
-  function drawNetwork() {
-    const {width, depth, scaleFactor, head, tail, block} = network;
-    for (const slot of document.querySelectorAll('[data-symbol]')) slot.append(symbols[slot.dataset.symbol]());
-    id('network-label').textContent = 'Rθ 内 · 默认宽度 ' + width + ' · 深度 ' + depth + ' · 空间尺寸不变';
-    id('head-conv').append(operation(head));
-    id('tail-conv').append(operation(tail));
+  function drawNetwork(network) {
+    blocks = Array(Math.min(10, network.depth)).fill("block");
+    const {width, depth, scaleFactor, head, tail, block, gateLayers} = network;
+    for (const slot of document.querySelectorAll('[data-symbol]')) slot.replaceChildren(symbols[slot.dataset.symbol]());
+    id('network-label').textContent = 'Rθ 内 · 宽度 ' + width + ' · 深度 ' + depth + ' · 空间尺寸不变';
+    id('head-conv').replaceChildren(operation(head));
+    id('tail-conv').replaceChildren(operation(tail));
     id('block-count').textContent = '残差块 × ' + depth;
-    id('residual-block').append(residualBlock({input: 'z', output: 'z′', width}, block));
+    id('residual-block').replaceChildren(residualBlock({input: 'z', output: 'z′', width}, block));
     id('block-formula').textContent = 'z′ = z + ' + scaleFactor + ' × Conv₂(ReLU(Conv₁(z)))';
-    id('gate-layers').append(operationChain(gateLayers));
+    id('gate-layers').replaceChildren(operationChain(gateLayers));
   }
 
   // The call picker and the overview inspect the same forward pass. The raw
@@ -49,9 +50,12 @@
     id('input-call').textContent = '第 ' + call.number + ' 次 · ' + call.name;
     id('network-input').textContent = call.input + (call.transpose ? ' · 转置 T' : ' · 原方向');
     id('current-image').textContent = call.input;
+    const [h,w] = call.transpose ? [view.nw,view.nh] : [view.nh,view.nw];
+    id('network-input').nextElementSibling.textContent = InPlaneFlow.shape('N',h,w,5);
+    id('residual-shape').textContent = InPlaneFlow.shape('N',h,w);
     id('sample').replaceChildren(phantom('feature-blur',
       call.from === 'u' ? 0 : (view.sx - 1) * 1.25,
-      call.from === 'v' ? 0 : (view.sy - 1) * 1.25));
+      call.from === 'v' ? 0 : (view.sy - 1) * 1.25, view.flips));
     const map = id('project-map');
     map.parentElement.dataset.band = call.band;
     map.replaceChildren(tile(view, call.band));
@@ -120,8 +124,8 @@
     id('band-intro').textContent = dual
       ? (view.block ? 'c 表示块内横纵两轴共同缺失的残差。' : '角区 c 表示频域四角中横纵两轴共同缺失的细节。')
       : '本次只保留' + bandName(view, calls[0].band) + ' ' + calls[0].result + '，与底图 b 相加。';
-    id('base-image').replaceChildren(phantom('soften', (sx - 1) * 1.25, (sy - 1) * 1.25));
-    id('output-image').replaceChildren(phantom('sharp'));
+    id('base-image').replaceChildren(phantom('soften', (sx - 1) * 1.25, (sy - 1) * 1.25, view.flips));
+    id('output-image').replaceChildren(phantom('sharp',0,0,view.flips));
     id('merge').hidden = !dual;
     id('merge-name').textContent = merge.label;
     id('weights').textContent = merge.weights;
@@ -147,11 +151,10 @@
   }
 
   // Illustrative HR pixel spacing in mm. The offline page reads no patient metadata.
-  const spacingExample = {x: 0.5, y: 0.8};
+
   const maskSize = 8;
 
-  function spacingChannel(axis, stride) {
-    const distance = spacingExample[axis];
+  function spacingChannel(axis, stride, distance) {
     const map = element('span', 'map spacing-' + axis);
     map.append(element('b', '', (distance * stride).toFixed(1)), element('span', '', 'mm'));
     return [axis === 'x' ? 'LR 横向间距' : 'LR 纵向间距', distance + ' × ' + stride, map];
@@ -189,7 +192,7 @@
     }));
     const maps = [
       ['当前图像', '', element('span', 'map')],
-      spacingChannel('x', sx), spacingChannel('y', sy),
+      spacingChannel('x', sx, view.spacing[0]), spacingChannel('y', sy, view.spacing[1]),
       maskChannel('x', sx), maskChannel('y', sy)
     ];
     id('channels').replaceChildren(...maps.map(([name, value, map, hint], index) => {
@@ -207,8 +210,8 @@
       channel.append(map, element('strong', '', name), text);
       return channel;
     }));
-    id('spacing-x').textContent = spacingExample.x + ' mm';
-    id('spacing-y').textContent = spacingExample.y + ' mm';
+    id('spacing-x').textContent = view.spacing[0] + ' mm';
+    id('spacing-y').textContent = view.spacing[1] + ' mm';
     let meaning = 'HR 先做低通滤波，再在两张掩膜都为 1 的位置取样，得到 LR。';
     if (view.block) meaning = '两张掩膜都为 1 的点是各块的左上角。LR 像素取整块均值，对应块中心。';
     if (view.raw) meaning = 'LR 由中心 K 空间重建。升网格时，LR 像素填入两张掩膜都为 1 的位置。';
@@ -269,6 +272,7 @@
   }
 
   function comparison(view) {
+    document.querySelector('.bracket').hidden = view.v.dualOnly;
     id('tasks').replaceChildren(...view.train.map(row => {
       const task = element('div', 'task');
       task.classList.toggle('current', row.task === view.axis);
@@ -280,8 +284,11 @@
     }));
   }
 
-  drawNetwork();
+  FlowPreview.mount();
   ModelPage.mount('ip001', RelayView.describe, view => {
+    FlowPreview.update(view);
+    drawNetwork(view.network);
+    id('transform-info').textContent = view.flips[2] ? '当前示例已旋转 90°，dx、dy 已交换。' : '';
     inputs(view);
     directions(view);
     components(view);

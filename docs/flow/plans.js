@@ -2,9 +2,7 @@
 // 类似模型新增一条记录即可。cornerTerms 表示双轴任务监督的角区项数，0 表示仅重建。
 // 若某方案有不同的流程，追加 overrides。可覆盖 choices、geometry、degrade、augment、
 // lift 或 stages 中的单个阶段。其余阶段沿用公共实现，页面无需按模型 ID 分支。
-// 例：限定双轴任务、关闭加噪时，最后一个参数可写成
-// {noiseMax: 0, choices: {task: {label: '方向', options: [['xy', '双轴 xy']]}}}。
-// 如训练本身仅运行一个任务，还要覆盖 stages.setup、batch、objective 和 reference 的说明。
+// 是否仅训练 xy、是否加噪等实验参数由 experiment.js 从配置解析，供各阶段的 g.v 使用。
 // 额外增强按实际执行顺序返回数组，每项提供 name、summary、detail，随机步骤再给出 kind。
 // 多输入或非迭代方案可替换 stages.predict、stages.objective 等，返回相同的展示字段。
 const FlowPlans = (() => {

@@ -7,11 +7,16 @@
   <link rel="stylesheet" href="../../flow/controls.css">
   <link rel="stylesheet" href="../shared/style.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="../../flow/experiment.css">
+  <script defer src="../../flow/catalog.js"></script>
+  <script defer src="../../flow/experiment.js"></script>
+  <script defer src="../../flow/panel.js"></script>
   <script defer src="../../flow/pipeline.js"></script>
   <script defer src="../../flow/plans.js"></script>
   <script defer src="../../flow/controls.js"></script>
   <script defer src="../shared/page.js"></script>
   <script defer src="../shared/diagrams.js"></script>
+  <script defer src="../../flow/preview.js"></script>
   <script defer src="relay.js"></script>
   <script defer src="model.js"></script>
 </head>
@@ -45,7 +50,9 @@
       </div>
       <div class="intro">
         <span>当前图像、2 张间距图、2 张位置掩膜 → <strong>共享恢复网络 Rθ</strong> → 单通道原始残差 r</span>
-        <span>各次调用共享权重，分量投影在 Rθ 外完成。</span>
+        <span>共享权重 · 分量投影在 Rθ 外</span>
+        <span class="run-context" data-text="inputNote"></span>
+        <button type="button" data-draw hidden>换一例</button>
       </div>
       <div id="graph" role="group" aria-label="共享网络的调用路径">
         <div id="base" class="endpoint" data-node="base">
@@ -98,7 +105,7 @@
             <i></i><span id="tail-conv"></span>
             <i></i><span class="stage">
               <span data-symbol="residual"></span>
-              <span class="unit"><strong>原始残差 r</strong><small>单通道输出</small><code data-text="baseShape"></code></span>
+              <span class="unit"><strong>原始残差 r</strong><small>单通道输出</small><code id="residual-shape"></code></span>
             </span>
           </span>
           <i></i>
@@ -118,7 +125,7 @@
           <div id="channels"></div>
           <dl class="channel-guide">
             <div><dt>图像</dt><dd>归一化的 LR 升到目标尺寸得到底图 b。<span id="relay-note">接力时只替换这一通道。</span></dd></div>
-            <div><dt>间距图</dt><dd><b>dₓ、dᵧ</b> 分别表示 HR 的横向、纵向 spacing，本例取 <span class="dim" id="spacing-x"></span> 和 <span class="dim" id="spacing-y"></span>。各自乘以对应倍率，得到 LR 间距，分别填满两张图。</dd></div>
+            <div><dt>间距图</dt><dd><b>dₓ、dᵧ</b> 分别表示 HR 的横向、纵向 spacing，本例取 <span class="dim" id="spacing-x"></span> 和 <span class="dim" id="spacing-y"></span>。<span id="transform-info"></span>各自乘以对应倍率，得到 LR 间距，分别填满两张图。</dd></div>
             <div><dt>位置掩膜</dt><dd>蓝格和橙格为 1，灰格为 0。<span id="mask-rule"></span>掩膜只提供位置，不与图像或特征相乘。</dd></div>
           </dl>
         </div>
@@ -175,10 +182,13 @@
       <div class="split compare">
         <div>
           <h3>训练 <span class="badge" data-text="trainSummary"></span></h3>
+          <div class="train-input"><span data-text="augmentationNote"></span>
+            <button type="button" id="view-preview"></button>
+          </div>
           <div class="train-graph">
             <div id="tasks"></div>
             <span class="bracket"></span>
-            <div class="update"><strong>等权累积梯度</strong><span>Adam 更新 1 次</span></div>
+            <div class="update"><strong data-text="updateRule"></strong><span data-text="optimizerLabel"></span></div>
           </div>
           <p><strong data-text="trainSize"></strong> · <span data-text="loss"></span></p>
           <p data-text="targetNote"></p>
@@ -190,12 +200,12 @@
             <i></i><span class="unit box"><strong data-text="model"></strong><small>整图前向 1 次</small></span>
             <i></i><span class="unit"><strong data-text="inferOutput"></strong><small>恢复原强度</small></span>
           </div>
-          <p>只输入 LR 与采样条件。按整例尺度归一化，分批预测后拼回整例，再乘回尺度。关闭训练加噪与随机裁块。</p>
+          <p>只输入 LR 与采样条件。使用固定倍率和截止设置，关闭几何增强、训练噪声和裁块。按整例尺度归一化，分批预测后拼回整例，再乘回尺度。</p>
         </div>
       </div>
       <details class="fineprint">
         <summary><span class="toggle">监督与可选设置</span></summary>
-        <p>默认对同一批切片依次运行 x、y、xy，任务损失各除以 3 后反向传播。<code>--dual-only</code> 只运行 xy，按完整任务损失更新。<code>--auxiliary 0</code> 关闭分量监督。</p>
+        <p data-text="trainingNote"></p>
         <p>第二步在训练和推理时都接收第一步的真实预测。HR 只用于监督和评测。推理或测试指定 <code>--unconstrained</code> 时会跳过各次残差投影，图中展示默认路径。</p>
       </details>
     </section>
@@ -207,7 +217,8 @@
       <a href="../../../src/operators.py">投影算子</a>
       <a href="../../../src/training.py">训练与损失</a>
       <a href="../../../src/evaluation.py">推理</a>
-      <a href="../../../scripts/sr.py">默认参数</a>
+      <a href="../../../configs/IP-001/baseline.json">基线配置</a>
+      <a href="../../../scripts/sr.py">命令行</a>
     </footer>
   </main>
 </body>

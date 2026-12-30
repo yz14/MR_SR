@@ -6,18 +6,18 @@ const RelayView = (() => {
     ip001: ['c1', 'c2'], adaptive: ['c1', 'c2'], xy: ['c1'], yx: ['c2']
   };
 
-  // Display the default build_model configuration. Repeated blocks have the
-  // same layout, but only separate calls to the whole Restorer share weights.
-  const width = 32, depth = 4, scaleFactor = 0.1;
-  const conv = (input, output, k = 3, p = 1) => ({kind: 'conv', input, output, k, s: 1, p});
-  const relu = {kind: 'act', label: '激活', value: 'ReLU'};
-  const restorer = {
-    width, depth, scaleFactor,
-    head: conv(5, width), tail: conv(width, 1),
-    block: [conv(width, width), relu, conv(width, width), {kind: 'scale', label: '缩放', value: '× ' + scaleFactor}]
-  };
-  const gateWidth = Math.min(width, 16);
-  const gateLayers = [conv(4, gateWidth), relu, conv(gateWidth, 1, 1, 0), {kind: 'act', label: '激活', value: 'Sigmoid'}];
+  function backbone({width,depth,kernel,residual}) {
+    const conv = (input,output,k=kernel) => ({kind:'conv',input,output,k,s:1,p:(k-1)/2});
+    const relu = {kind:'act',label:'激活',value:'ReLU'};
+    const gateWidth = Math.min(width,16);
+    return {
+      width, depth, scaleFactor:residual,
+      head:conv(5,width), tail:conv(width,1),
+      block:[conv(width,width),relu,conv(width,width),{kind:'scale',label:'缩放',value:'× ' + residual}],
+      // Gate kernels are independent of the configurable Restorer.
+      gateLayers:[conv(4,gateWidth,3),relu,conv(gateWidth,1,1),{kind:'act',label:'激活',value:'Sigmoid'}]
+    };
+  }
 
   function forward(model, axis) {
     const calls = [];
@@ -59,53 +59,69 @@ const RelayView = (() => {
 
   function describe(plan, selection) {
     const g = plan.geometry(plan, selection);
-    const {block, raw, axis, scale, sx, sy, side, patch} = g;
+    const {block, raw, axis, sx, sy, patch, nh, nw, c, v} = g;
     const dual = axis === 'xy';
+    const network = backbone(v);
     const calls = forward(plan.id, axis);
     const merge = fusion(plan.id, dual);
-    const n = patch || side;
-    const limit = InPlaneFlow.cutoff(n, scale);
-    const range = '−' + limit + '～+' + limit;
-    const train = ['x', 'y', 'xy'].map(task => {
+    const range = InPlaneFlow.bands(nh,nw,sx,sy,c);
+    const train = (v.dualOnly ? ['xy'] : ['x','y','xy']).map(task => {
       const route = forward(plan.id, task);
-      return {task, count: route.length, supervised: route.map(op => op.result)};
+      return {task, count:route.length, supervised:route.map(op => op.result)};
     });
     const total = train.reduce((sum, task) => sum + task.count, 0);
-    const bands = dual ? ['b', 'u', 'v', 'c'] : ['b', calls[0].key];
+    const bands = dual ? ['b','u','v','c'] : ['b',calls[0].key];
     const joint = block ? '双向' : '角区';
     const projection = block
       ? '按轴取块均值并回填。' + sy + ' × ' + sx + ' 块内的残差示例中，深色为正，浅色为负。'
-      : (raw ? 'RSS 合成后，在幅度图上使用 F 投影。' : '') +
-        (patch ? '窗口内按 ' + n + ' 点计算，' : '') +
-        (dual ? '横纵两轴' : axis === 'x' ? '仅横轴' : '仅纵轴') + '的低通范围为 ' + range + '。';
-    const aux = !raw && plan.auxWeight > 0;
-    const loss = aux ? '重建 L1 + ' + plan.auxWeight + ' × 分量 L1 均值'
+      : (raw ? 'RSS 合成后使用 F 投影。' : '') +
+        (patch ? '窗口 ' + patch + ' · ' : '') + (g.randomCut ? '示例截止 ' : '截止 ') + InPlaneFlow.pct(c) +
+        ' · ' + (dual ? '双轴' : axis === 'x' ? '横轴' : '纵轴') + '低通 ' + range;
+    const aux = !raw && v.aux > 0;
+    const loss = aux ? '重建 L1 + ' + v.aux + ' × 分量 L1 均值'
       : raw ? '仅重建 L1 · RSS 合成关闭分量监督' : '仅重建 L1';
+    const inferX = axis.includes('x') ? g.baseX : 1;
+    const inferY = axis.includes('y') ? g.baseY : 1;
+    const fullH = Math.ceil(v.height / g.baseY) * g.baseY;
+    const fullW = Math.ceil(v.columns / g.baseX) * g.baseX;
+    const applied = InPlaneFlow.transforms.filter((_,i) => g.flips[i]).join(' → ');
+    const geometry = raw ? 'K 空间跳过几何增强' :
+      applied || (g.geometryActive ? '本例未触发几何增强' : '无几何增强');
     return {
-      ...g, n, dual, calls, bands, train, merge, aux, loss, projection, total, joint,
-      gate: dual && plan.id === 'adaptive',
-      model: plan.name,
-      summary: '模型前向 1 次 · 共享网络调用 ' + calls.length + ' 次',
-      domain: block ? '块内分量示意' : raw ? '幅度图投影示意' : '频域投影示意',
-      shapeTitle: patch ? '训练窗口' : '整图',
-      inputShape: InPlaneFlow.shape('N', n, n, restorer.head.input),
-      result: 'SR = ' + bands.join(' + '),
-      context: dual ? 'b + u + v' : 'b',
-      mergeNote: merge.note,
-      boundary: block ? 'Pₓ 在每一行内按相邻列分组，Pᵧ 在每一列内按相邻行分组。求均值后回填到组内每个像素。'
-        : 'Pₓ、Pᵧ 沿对应轴做 FFT → 保留 2 × 倍率 × |k| < 轴长 的频点 → IFFT 取实部。',
-      targetNote: aux
-        ? '分量目标来自 HR。双轴任务中，' + (paths[plan.id].length === 2
-          ? 'c₁、c₂ 分别对同一个' + joint + '目标计算 L1。' : joint + '分量只监督保留的候选。') +
+      ...g, network, dual, calls, bands, train, merge, aux, loss, projection, total, joint,
+      gate:dual && plan.id === 'adaptive',
+      model:plan.name,
+      summary:'模型前向 1 次 · 共享网络调用 ' + calls.length + ' 次',
+      domain:block ? '块内分量示意' : raw ? '幅度图投影示意' : '频域投影示意',
+      shapeTitle:patch ? '训练窗口' : '整图',
+      inputShape:InPlaneFlow.shape('N',nh,nw,network.head.input),
+      result:'SR = ' + bands.join(' + '),
+      context:dual ? 'b + u + v' : 'b',
+      mergeNote:merge.note,
+      boundary:block ? 'Pₓ 在每一行内按相邻列分组，Pᵧ 在每一列内按相邻行分组。求均值后回填到组内每个像素。'
+        : 'Pₓ、Pᵧ 沿对应轴做 FFT → 保留 2 × 倍率 × |k| < 轴长 × ' + Number(c.toFixed(6)) + ' 的频点 → IFFT 取实部。' +
+          (patch ? '整图升网格使用 ' + g.band + '，模型内部投影按裁块网格重算。' : ''),
+      targetNote:aux
+        ? '分量目标来自 HR。' + (v.dualOnly ? '当前双轴任务中，' : '双轴任务中，') +
+          (paths[plan.id].length === 2 ? 'c₁、c₂ 分别对同一个角区目标计算 L1。' : '角区只监督保留的候选。') +
           (patch ? '辅助目标先在完整 HR 上投影，再同窗裁块。' : '')
         : (raw ? '多线圈 RSS 合成是非线性的，训练只比较最终 SR 和 HR。' : '当前辅助权重为 0。'),
-      trainSize: patch ? n + ' × ' + n + ' 同窗裁块' : '整图 ' + g.hrSize,
-      inferInput: 'LR ' + g.lrSize,
-      inferOutput: 'SR ' + g.hrSize,
-      trainSummary: '每批前向 3 次 · 共享网络调用 ' + total + ' 次',
-      inferSummary: axis + ' 任务 · 共享网络调用 ' + calls.length + ' 次'
+      trainSize:patch ? patch + ' × ' + patch + ' 同窗裁块' : '整图 ' + g.hrSize,
+      inferInput:'LR ' + InPlaneFlow.grid(fullH/inferY,fullW/inferX),
+      inferOutput:'SR ' + InPlaneFlow.grid(fullH,fullW),
+      trainSummary:'每批前向 ' + train.length + ' 次 · 共享网络调用 ' + total + ' 次',
+      updateRule:v.dualOnly ? '仅 xy 反传' : '等权累积梯度',
+      optimizerLabel:v.optimizer + ' 更新 1 次',
+      trainingNote:(v.dualOnly ? '仅反传 xy 的完整任务损失。' : '同批依次运行 x、y、xy，各任务损失除以 3 后反传。') +
+        (v.clip ? '梯度范数上限 ' + v.clip + '。' : '') + '初始 LR ' + v.lr +
+        (v.scheduler === 'none' ? '，固定学习率。' : '，每轮验证后执行 ' + v.scheduler + '。') +
+        '旧命令行 --dual-only 只运行 xy，--auxiliary 0 关闭分量监督。',
+      inferSummary:axis + ' · ' + FlowExperiment.showScale(FlowExperiment.scaleKey([inferX,inferY])) +
+        (block ? '' : ' · 截止 ' + InPlaneFlow.pct(v.cutoff)) + ' · Rθ × ' + calls.length,
+      augmentationNote:geometry + ' · ' + (g.noise ? '逐层加噪概率 ' + InPlaneFlow.pct(v.noiseP) : '未加噪'),
+      inputNote: g.modelDevice + ' · ' + g.precision + ' 训练 · ' +
+        (g.onGPU ? '整例传入 GPU' : g.modelDevice === 'GPU' ? 'CPU 退化后按批传输' : 'CPU 退化')
     };
   }
-
-  return {describe, restorer, gateLayers};
+  return {describe, backbone};
 })();
