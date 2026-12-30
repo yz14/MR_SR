@@ -1,0 +1,19 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "../IP-001/baseline.json",
+  "experiment": {
+    "name": "input_preview",
+    "output_root": "runs/previews",
+    "description": "小模型人工核对输入与 HR，按 3 个任务共抽取 6 对"
+  },
+  "data": { "central_slices": 3 },
+  "model": { "params": { "width": 4, "depth": 1 } },
+  "preprocessing": { "patch_size": null },
+  "augmentation": {
+    "flip_x_probability": 1.0,
+    "rotate90_probability": 0.5,
+    "noise_probability": 0.5
+  },
+  "degradation": { "random_cutoff": [0.8, 1.0] },
+  "debug": { "input_pairs": 6 }
+}

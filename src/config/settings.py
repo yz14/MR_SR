@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from ..checkpoints import CheckpointPolicy
+from ..data.online import OnlinePolicy
 from ..models import MODELS
 from ..operators import Sampling
 from ..optimization import Optimization
@@ -81,6 +82,9 @@ class Data(Section):
     central_slices: PositiveInt | None = Field(
         None, description="仅取每例中央若干层，null 使用全部层"
     )
+    prefetch: bool = Field(
+        False, description="训练时在 CPU 后台预读下一例，至多额外保留一例"
+    )
 
     @model_validator(mode="after")
     def one_source(self):
@@ -94,6 +98,13 @@ class Data(Section):
 class Preprocessing(Section):
     patch_size: PositiveInt | None = Field(
         None, description="整图退化并升网格后对齐裁块，null 使用整图"
+    )
+    degradation_device: Literal["cpu", "model"] = Field(
+        "cpu",
+        description="model 可在训练所用 CUDA 上进行图像退化和加噪，原始 K 空间保留 CPU 路径",
+    )
+    chunk_slices: PositiveInt = Field(
+        8, description="GPU 退化每次处理层数，整例 HR 和各任务 LR 仍驻留显存"
     )
 
 
@@ -152,6 +163,18 @@ class Degradation(Section):
 
 
 class Augmentation(Section):
+    flip_x_probability: float = Field(
+        0.0, ge=0, le=1, description="纯图像训练序列退化前左右翻转概率"
+    )
+    flip_y_probability: float = Field(
+        0.0, ge=0, le=1, description="纯图像训练序列退化前上下翻转概率"
+    )
+    rotate90_probability: float = Field(
+        0.0,
+        ge=0,
+        le=1,
+        description="纯图像训练序列退化前逆时针转 90° 的概率，同步交换间距",
+    )
     noise_probability: float = Field(
         1.0, ge=0, le=1, description="每个任务每张 LR 切片独立加噪的概率"
     )
@@ -160,6 +183,15 @@ class Augmentation(Section):
         None,
         ge=0,
         description="相对每张 LR 峰值的高斯噪声标准差上限。0 关闭，null 沿用数据源默认值",
+    )
+
+
+class Debug(Section):
+    input_pairs: int = Field(
+        0,
+        ge=0,
+        le=64,
+        description="首个实际训练轮次随机抽取的模型输入与 HR 对数，0 关闭",
     )
 
 
@@ -320,6 +352,7 @@ class ExperimentConfig(Section):
         default_factory=Constant, discriminator="name"
     )
     checkpoint: Checkpoint = Field(default_factory=Checkpoint)
+    debug: Debug = Field(default_factory=Debug)
     loss: Loss = Field(default_factory=Loss)
 
     @model_validator(mode="after")
@@ -366,6 +399,13 @@ class ExperimentConfig(Section):
 
     def train_config(self) -> TrainConfig:
         return TrainConfig(
+            online=OnlinePolicy(
+                flip_x=self.augmentation.flip_x_probability,
+                flip_y=self.augmentation.flip_y_probability,
+                rotate90=self.augmentation.rotate90_probability,
+                device=self.preprocessing.degradation_device,
+                chunk_slices=self.preprocessing.chunk_slices,
+            ),
             seed=self.experiment.seed,
             epochs=self.training.epochs,
             batch_size=self.training.batch_size,

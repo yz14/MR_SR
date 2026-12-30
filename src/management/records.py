@@ -142,14 +142,14 @@ def epoch_report(run: Path, lr: float) -> dict:
     }
 
 
-def _upgrade_index(target: Path, columns: list[str], old_columns: list[str]) -> None:
-    """Extend only the known first-stage table, retaining all existing cells."""
+def _upgrade_index(target: Path, columns: list[str], previous: list[list[str]]) -> None:
+    """Extend only known earlier tables, retaining all existing cells."""
     with target.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream, strict=True)
         header = next(reader, None)
         if header == columns:
             return
-        if header != old_columns:
+        if header not in previous:
             raise ValueError(f"Unexpected columns in {target}")
         rows = list(reader)
     if any(len(row) != len(header) for row in rows):
@@ -200,7 +200,7 @@ def index_run(run: Path, cfg: ExperimentConfig, status: str, metrics: dict) -> N
         "val_ssim": None,
         "directory": run.relative_to(root).as_posix(),
     }
-    old_columns = list(fields)
+    previous = [list(fields)]
     fields.update(
         kernel_size=cfg.model.params.kernel_size,
         residual_scale=cfg.model.params.residual_scale,
@@ -216,6 +216,16 @@ def index_run(run: Path, cfg: ExperimentConfig, status: str, metrics: dict) -> N
         deterministic=cfg.runtime.deterministic,
         resumed_epoch=None,
     )
+    previous.append(list(fields))
+    fields.update(
+        flip_x_probability=cfg.augmentation.flip_x_probability,
+        flip_y_probability=cfg.augmentation.flip_y_probability,
+        rotate90_probability=cfg.augmentation.rotate90_probability,
+        prefetch=cfg.data.prefetch,
+        degradation_device=cfg.preprocessing.degradation_device,
+        chunk_slices=cfg.preprocessing.chunk_slices,
+        input_pairs=cfg.debug.input_pairs,
+    )
     fields.update(metrics)
     # Prevent user-specified dataset or modality names being treated as spreadsheet formulas.
     for key, value in fields.items():
@@ -225,7 +235,7 @@ def index_run(run: Path, cfg: ExperimentConfig, status: str, metrics: dict) -> N
     with FileLock(str(target) + ".lock", timeout=15):
         exists = target.exists() and target.stat().st_size > 0
         if exists:
-            _upgrade_index(target, list(fields), old_columns)
+            _upgrade_index(target, list(fields), previous)
         with target.open("a", newline="", encoding="utf-8-sig") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(fields))
             if not exists:

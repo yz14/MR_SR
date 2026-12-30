@@ -77,6 +77,8 @@ def _execute(loaded: LoadedConfig, *, check: bool) -> Path | None:
                 init,
                 cfg.optimization(),
                 cfg.checkpoint.policy(),
+                cfg.data.prefetch,
+                cfg.debug.input_pairs,
             )
             metrics = epoch_report(run, cfg.optimizer.lr)
             state["status"] = "completed"

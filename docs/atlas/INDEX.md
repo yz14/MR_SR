@@ -11,6 +11,8 @@
 | 数据规整和更新清单 | [入库说明](../../scripts/data/ORGANIZE.md)及 `scripts/data/organize.py::main`。CSV 导入与手工追加分别看 `src/data/ingest.py::import_csv` 和 `index_folder`。DICOM 坐标、标签放回看 `src/data/conversion.py` |
 | 同名配对和混合数据集 | `src/data/catalog.py::inventory`、`read_lists`、`assignments`、`publish`。实验用 `src/data/volumes.py::read_datasets`，旧 CSV 用 `read_manifest`，先检查患者分组 |
 | 读取、缓存和退化 | `src/data/volumes.py::load_volume`、`Volume.observe`，可选二维缓存见 `src/data/cache.py`。原始复数数据只在 `src/data/kspace.py::truncate` 截频后合成 |
+| 训练预读、几何变换与 GPU 退化 | `src/data/online.py::training_volumes` 预读下一例，`OnlinePolicy.prepare` 处理纯图像变换及设备，`observe` 分层退化、加噪并计算整例尺度。配置在 `ExperimentConfig.train_config`，方向预检在 `src/management/preflight.py::_check_grids` |
+| 输入和 HR 人工核对 | [使用说明](../../configs/README.md#核对进入模型的图像)。`src/training.py::batch_loss` 在模型调用前送出实际图像对，`src/input_preview.py::InputPreview` 独立抽样并写入本地 HTML 和 JSON。核对预览、预读、随机状态和 CUDA 见 `tests/test_online_inputs.py` |
 | 调整投影、倍率、截频或采样起点 | `src/operators.py::Sampling`，参数顺序为 x、y，张量末两维为 y、x。图像与自定义复数频带共用 `frequency_limit`。评测从权重继承固定截止比例 |
 | JSON 实验入口与参数 | [实验指南](../../configs/README.md)、`main.py::main`。单层继承和路径见 `src/config/loader.py::load_config`，参数定义与训练映射见 `src/config/settings.py::ExperimentConfig`、`Model.spec`。字段变化后用 `python -m src.config.schema` 更新编辑器提示 |
 | 预检、快照与实验表 | `src/management/runner.py::execute` 调用 `preflight.py::check_training` 或原有 `fit`。两者共享 `src/experiment.py::prepare_training`。`src/management/records.py` 管理运行目录、数据清单摘要、最佳验证轮次和 CSV。新旧入口对照见 `tests/test_managed_runs.py` |
@@ -27,7 +29,7 @@
 ## 数据流与扩展
 
 1. `main.py` 的 JSON 入口与 `scripts/sr.py::main` 的原命令行入口均组装清单、采样条件、模型和实验参数，调用同一训练循环。训练与评测各自读取完整序列，体数据约定为 `[S,1,H,W]`，单次网络输入为 `[N,1,H,W]`。
-2. `training_operator` 逐例选取训练倍率与截止比例，`Volume.observe` 分派至原始复数截频或 `Sampling.degrade`。`training_input` 按任务逐切片加噪，评测使用固定退化。用 `volumes.intensity` 统一强度单位，再由 `Sampling.lift` 升网格。模型只收到底图和条件，禁止传入真值条带。
+2. 纯影像可先做整例几何变换，`training_operator` 逐例选取训练倍率与截止比例，`online.observe` 分派至原始复数截频或 `Sampling.degrade`。按任务逐切片加噪，评测使用固定退化。用 `volumes.intensity` 统一强度单位，再由 `Sampling.lift` 升网格。模型只收到底图和条件，禁止传入真值条带。
 3. 新方法在 `src/models/` 实现 `forward(base, op, spacing, *, hard)`，返回至少含 `image` 的 `Prediction`，在 `MODELS` 注册构造器。主干接收宽度、深度及可选卷积核与残差缩放参数。仅有最终图时自动使用重建损失。补充模型特有的约束测试。
 4. `python -m pytest -q tests` 覆盖投影恒等式、网络接力、真实清单格式的合成小实验及配对统计。具体环境见根目录 README。
 

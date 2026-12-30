@@ -19,10 +19,13 @@
     "manifest": null,
     "root": "data/raw",
     "modality": "T1",
-    "central_slices": null
+    "central_slices": null,
+    "prefetch": false
   },
   "preprocessing": {
-    "patch_size": 64
+    "patch_size": 64,
+    "degradation_device": "cpu",
+    "chunk_slices": 8
   },
   "degradation": {
     "family": "F",
@@ -33,6 +36,9 @@
     "random_cutoff": null
   },
   "augmentation": {
+    "flip_x_probability": 0.0,
+    "flip_y_probability": 0.0,
+    "rotate90_probability": 0.0,
     "noise_probability": 1.0,
     "noise_min": 0.0,
     "noise_max": 0.01
@@ -73,5 +79,8 @@
     "save_last": true,
     "save_interval": null,
     "resume_from": null
+  },
+  "debug": {
+    "input_pairs": 0
   }
 }

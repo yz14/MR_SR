@@ -12,6 +12,7 @@ from torch import nn
 from .checkpoints import CheckpointPolicy, TrainingState
 from .data.volumes import Case, select
 from .evaluation import evaluate, patient_key
+from .input_preview import InputPreview
 from .models import build_model
 from .operators import Sampling
 from .optimization import Optimization
@@ -88,7 +89,7 @@ def prepare_training(
     }
     # Keep the historical details schema when the new options are at defaults.
     defaults = TrainConfig()
-    for key in ("noise_min", "noise_probability", "random_cutoff"):
+    for key in ("noise_min", "noise_probability", "random_cutoff", "online"):
         if getattr(config, key) == getattr(defaults, key):
             details["train"].pop(key)
     if init is not None:
@@ -119,6 +120,8 @@ def fit(
     init: Path | None = None,
     options: Optimization | None = None,
     checkpoint: CheckpointPolicy = CheckpointPolicy(),
+    prefetch: bool = False,
+    preview_pairs: int = 0,
 ) -> dict:
     if init is not None and checkpoint.resume_from:
         raise ValueError("Cannot both initialize and resume")
@@ -128,6 +131,10 @@ def fit(
     )
     output.mkdir(parents=True, exist_ok=True)
     history = state.history
+    if config.online != TrainConfig().online and any(
+        case.kspace_path is not None or case.format == "kspace" for case in train
+    ):
+        print("Raw k-space: using CPU degradation without image flips or rotation.", flush=True)
     if state.best_report is not None:
         if checkpoint.save_best:
             state.export_best(output)
@@ -136,9 +143,17 @@ def fit(
         print(f"Resuming from epoch {len(history)}", flush=True)
     elapsed = history[-1]["seconds"] if history else 0
     start = perf_counter()
-    for epoch in range(len(history) + 1, config.epochs + 1):
+    first_epoch = len(history) + 1
+    for epoch in range(first_epoch, config.epochs + 1):
         lr = state.optimizer.param_groups[0]["lr"]
-        stats = train_epoch(model, state.optimizer, train, op, config, rng, state.update)
+        preview = (
+            InputPreview(output, preview_pairs, config.seed, epoch, config.dual_only)
+            if preview_pairs and epoch == first_epoch
+            else None
+        )
+        stats = train_epoch(
+            model, state.optimizer, train, op, config, rng, state.update, prefetch, preview
+        )
         if options is not None:
             stats["lr"] = lr
         dev = evaluate(model, val, op, config.batch_size, config.central)

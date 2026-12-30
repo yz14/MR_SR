@@ -32,6 +32,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | [IP-001/adamw_cosine.json](IP-001/adamw_cosine.json) | 多参数用法示例。5 × 5 主干卷积、随机截频、概率加噪、梯度裁剪、AdamW 和 10 轮余弦退火，每 5 轮留档。多项同时变化，不适合单因素对照 |
 | [baselines/direct.json](baselines/direct.json) | 跨目录继承 IP-001 的数据和训练预算，换用 Direct 模型，仅监督最终图像 |
 | [smoke/ip001.json](smoke/ip001.json) | 每例仅取中央 1 层，训练块 16 × 16，宽度 4、深度 1 |
+| [smoke/input_preview.json](smoke/input_preview.json) | 在 IXI T1 上训练小模型 1 轮。每例取中央 3 层，整图输入，示例强制左右翻转，随机旋转、截频、加噪，输出 6 对图像到 `runs/previews` 下的独立目录 |
 
 例如 `configs/IP-001/scale4.json` 只改变倍率及实验标识。
 
@@ -71,6 +72,38 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | `loss` | 主损失沿用重建 L1，`auxiliary` 为可用分量 L1 均值的权重，0 关闭。真实复数 K 空间的序列仅使用重建损失 |
 | `optimizer`、`scheduler` | 默认 Adam、初始学习率 0.0001、固定学习率。调度器在每轮验证后更新 |
 | `checkpoint` | 默认导出最佳权重并保留最近一轮完整状态。可指定留档间隔与续训来源 |
+| `debug` | `input_pairs` 为预览的输入与真值对数，取 0 到 64 的整数。默认 0 关闭，不导出图像 |
+
+### 核对进入模型的图像
+
+在已有配置中将 `debug.input_pairs` 改为 6，或从项目根目录运行小模型示例。
+
+```powershell
+python main.py --config configs/smoke/input_preview.json
+```
+
+打开控制台打印的运行目录中的 **`input_preview.html`**。预览来自真实训练过程，会正常更新模型。仅执行 `--check` 不生成文件。
+
+- 每列上排为传给模型的底图，已经完成整图退化、LR 加噪、归一化、升网格和可选裁块。下排为计算重建损失时同尺度、同窗口的 HR。两张图共用显示范围。可切换原始大小，或展开 4 倍绝对差，检查位置、边缘和噪声。差图比较输入和 HR，不代表预测误差。
+- 列头显示实际任务、倍率、几何变化、截止比例、加噪强度与窗口。例号对应训练清单中的顺序，从 1 开始。层号使用原序列的零基索引。配套 `input_preview.json` 记录步号、间距、LR 和模型输入尺寸、加噪前强度单位下的 σ、归一化尺度和显示范围。
+- 每次启动仅记录首个实际训练轮次，续训从恢复后的第一轮取样。首批结束即可查看，名额填满时更新，轮末刷新为最终随机样本。三任务且名额至少 3 时均分名额，余数随机分配。各任务在遍历中独立随机保留样本，样本不足时只展示实际数量。
+- 抽样使用独立随机数，不重跑增强。只有被选中的图像会额外复制到 CPU。预览会增加同步、编码和写盘耗时，测速时关闭。文件嵌入真实图像，虽未写入患者姓名或源路径，仍需与原始数据同等保管。
+
+### 训练增强与读取性能
+
+纯影像训练每例依次抽取 `augmentation.flip_x_probability`、`flip_y_probability` 和 `rotate90_probability`，分别对应沿图像列左右翻转、沿行上下翻转和逆时针转 90°。默认均为 0。整例切片、HR 和可选标签使用相同变换，90° 旋转同时交换高宽和 dx、dy。变换后再生成 LR，三个任务共享几何变换。`swap_axes` 仅交换倍率。非方形图像使用随机旋转前建议执行 `--check` 核对两种方向的网格。
+
+几何增强按研究设计选择。对方向、左右侧或采集轴有明确要求时应谨慎使用。任意角旋转与缩放会引入插值，额外模糊会改变频带对照条件。带原始复数 K 空间的序列保持原方向，在 CPU 上先截频再做 RSS，仍可使用训练随机倍率、截频和 LR 噪声。验证与评测保持固定处理。
+
+| 目标 | 建议 |
+|---|---|
+| 减少压缩影像重复解码 | 规整数据集可预建[干净切片缓存](../scripts/data/ORGANIZE.md#在线退化与缓存)，有效时自动命中。真实复数观测仍需读取 K 空间 |
+| 隐藏下一例的读取等待 | 多例训练可设 `data.prefetch: true`。一个后台线程按既定顺序预读下一例，额外占用一例的主机内存。单例训练自动走同步路径 |
+| 节省显存 | 默认 `preprocessing.degradation_device: "cpu"`，在 CPU 准备整例观测，按批传给模型设备，在模型设备升网格 |
+| 加速图像域退化 | `runtime.device: "cuda:0"` 配合 `preprocessing.degradation_device: "model"`，纯影像 HR 每例传一次，几何增强、退化、加噪、归一化和模型输入都在 GPU。CPU 模型仍用 CPU |
+| 减少 GPU 退化临时张量 | `preprocessing.chunk_slices` 默认 8，减小可降低 FFT 和加噪的临时显存。整例 HR、各任务 LR 仍需驻留，归一化仍按整例计算。训练批量由 `training.batch_size` 独立控制 |
+
+双轴 ×2、三个任务、单通道 FP32 时，HR 和三份 LR 常驻显存约为 `4 × S × H × W × (1 + 1/2 + 1/2 + 1/4)` 字节。150 层 256 × 256 约为 84.4 MiB，需另计临时张量、模型和训练状态。预读与预览可在续训时切换。几何概率、退化设备与分块设置会进入续训一致性检查，切换 CPU / GPU 或分块方式可能改变噪声抽样顺序。
 
 ### 截止频率和加噪
 
@@ -115,7 +148,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | `epoch_0005.pt` 等 | `save_interval: 5` 时每 5 轮另存完整状态。默认 null 关闭定期留档 |
 | `status.json` | 启动和结束时间、状态、最佳轮次或错误类型。强制结束进程时可能保留 running 状态 |
 
-`output_root/experiments.csv` 每次运行结束后追加一行。首次遇到第一阶段的标准表头时，保留旧行，新增列留空。先按 `status=completed` 筛选，核对数据划分、切片范围和验证退化，再比较 `val_fg_nrmse`、`val_psnr_db` 和 `val_ssim`。三项均来自同一个最佳验证轮次，测试集不参与选模。Windows 上请避免让其他软件独占该表。
+`output_root/experiments.csv` 每次运行结束后追加一行。首次遇到第一或第二阶段的标准表头时，保留旧行，新增列留空。先按 `status=completed` 筛选，核对数据划分、切片范围和验证退化，再比较 `val_fg_nrmse`、`val_psnr_db` 和 `val_ssim`。三项均来自同一个最佳验证轮次，测试集不参与选模。Windows 上请避免让其他软件独占该表。
 
 ### 从完整轮次继续
 

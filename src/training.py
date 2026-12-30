@@ -1,13 +1,17 @@
 """Matched training batches for all in-plane SR methods."""
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from .data.volumes import Case, intensity, load_volume
+from .data.online import OnlinePolicy, add_noise, observe, training_volumes
+from .data.volumes import Case, Volume
+from .input_preview import InputPreview
 from .models.common import Prediction, Spacing
 from .operators import Bands, Sampling
 from .optimization import Optimization, UpdatePolicy
@@ -29,6 +33,7 @@ class TrainConfig:
     noise_min: float = 0.0
     noise_probability: float = 1.0
     random_cutoff: tuple[float, ...] = ()
+    online: OnlinePolicy = OnlinePolicy()
 
     def __post_init__(self):
         if (
@@ -73,17 +78,7 @@ def training_input(
     probability: float = 1.0,
 ) -> Tensor:
     """Independent Gaussian noise levels relative to each clean LR slice's peak."""
-    if not noise_max or probability == 0:
-        return low
-    peak = low.abs().amax(dim=(-2, -1), keepdim=True)
-    # No extra RNG draws for legacy settings, including the zero-noise case.
-    level = torch.rand(peak.shape, generator=rng) * (noise_max - noise_min)
-    if noise_min:
-        level += noise_min
-    if probability < 1:
-        level *= torch.rand(peak.shape, generator=rng) < probability
-    sigma = level * peak
-    return low + sigma * torch.randn(low.shape, dtype=low.dtype, generator=rng)
+    return add_noise(low, noise_max, rng, noise_min=noise_min, probability=probability)[0]
 
 
 def tasks(op: Sampling, dual_only: bool) -> tuple[Sampling, ...]:
@@ -134,15 +129,19 @@ def batch_loss(
     spacing: Spacing,
     window: tuple[slice, slice],
     auxiliary: float,
+    capture: Callable[[Tensor, Tensor], None] | None = None,
 ) -> Tensor:
     # Degradation, scaling, lifting and reference bands all use the entire FOV.
     y, x = window
     base = op.lift(low)[..., y, x]
+    reference = ref[..., y, x]
+    if capture is not None:
+        capture(base, reference)
     prediction = model(base, op, spacing)
     target = None
     if auxiliary and prediction.u is not None:
         target = Bands(*(band[..., y, x] for band in op.bands(ref)))
-    return loss(prediction, ref[..., y, x], target, auxiliary, op)
+    return loss(prediction, reference, target, auxiliary, op)
 
 
 def train_epoch(
@@ -153,6 +152,8 @@ def train_epoch(
     config: TrainConfig,
     rng: torch.Generator,
     update: UpdatePolicy | None = None,
+    prefetch: bool = False,
+    preview: InputPreview | None = None,
 ) -> dict:
     """One optimizer step includes x-only, y-only and xy for the same reference(s)."""
     device = next(model.parameters()).device
@@ -160,45 +161,84 @@ def train_epoch(
         update = UpdatePolicy(device, Optimization())
     model.train()
     total, count, steps = 0.0, 0, 0
-    for i in torch.randperm(len(cases), generator=rng).tolist():
-        volume = load_volume(cases[i], config.central)
+
+    def train_case(i: int, original: Volume) -> None:
+        # Scope all device tensors to one case, including the three LR grids.
+        nonlocal total, count, steps
+        volume, geometry = config.online.prepare(original, device, rng)
         images = volume.images
         selected = training_operator(op, config, rng)
         operators = tasks(selected, config.dual_only)
-        observations = []
-        for task in operators:
-            low = training_input(
-                volume.observe(task).contiguous(),
-                config.noise_max,
+        observations = [
+            observe(
+                volume,
+                task,
                 rng,
-                noise_min=config.noise_min,
-                probability=config.noise_probability,
+                config.online.chunk_slices,
+                config.noise_max,
+                config.noise_min,
+                config.noise_probability,
             )
-            observations.append((task, low, intensity(low)))
+            for task in operators
+        ]
 
         indices = torch.randperm(len(images), generator=rng)
         for batch in indices.split(config.batch_size):
             window = crop_window(images, selected, config.patch, rng)
             optimizer.zero_grad(set_to_none=True)
-            for task, low, scale in observations:
+            rows = batch.to(images.device)
+            reference = images[rows]
+            for obs in observations:
+                capture = None
+                if preview is not None:
+                    capture = partial(
+                        preview.capture,
+                        observation=obs,
+                        indices=batch,
+                        window=window,
+                        source=i + 1,
+                        offset=volume.metadata["slice_start"],
+                        spacing=volume.spacing,
+                        raw=volume.kspace is not None,
+                        geometry=geometry,
+                        step=steps + 1,
+                        scale_mode=(
+                            "random"
+                            if config.train_scales
+                            else "swapped"
+                            if op.sx != selected.sx
+                            else "fixed"
+                        ),
+                        random_cutoff=bool(config.random_cutoff),
+                    )
                 with update.autocast():
                     value = batch_loss(
                         model,
-                        (images[batch] / scale).to(device),
-                        (low[batch] / scale).to(device),
-                        task,
+                        (reference / obs.scale).to(device),
+                        (obs.low[rows] / obs.scale).to(device),
+                        obs.op,
                         volume.spacing,
                         window,
                         # Coil combination is nonlinear. Never supervise fictitious orthogonal bands.
                         config.auxiliary if volume.kspace is None else 0.0,
+                        capture,
                     ) / len(operators)
                 if not torch.isfinite(value):
                     raise FloatingPointError("Non-finite reconstruction loss")
                 update.backward(value)
                 total += value.item() * len(batch)
             update.step(model, optimizer)
+            if preview is not None:
+                preview.publish()
             count += len(batch)
             steps += 1
+
+    order = torch.randperm(len(cases), generator=rng).tolist()
+    for index, clean in training_volumes(cases, order, config.central, prefetch):
+        train_case(index, clean)
+        del clean
+    if preview is not None:
+        preview.publish(final=True)
     return {"loss": total / count, "slices": count, "steps": steps}
 
 

@@ -1,11 +1,13 @@
 """Validate all usable sampling geometries, then exercise a tiny training batch."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import torch
 
 from ..checkpoints import TrainingState
 from ..config import ExperimentConfig
+from ..data.online import observe
 from ..data.volumes import Case, load_volume, read_datasets, read_manifest, select
 from ..experiment import prepare_training
 from ..operators import Sampling
@@ -44,6 +46,9 @@ def check_device(device: str) -> None:
 def _check_grids(
     cases: list[Case], operators: list[Sampling], cfg: ExperimentConfig
 ) -> None:
+    train = cfg.train_config()
+    rng = torch.Generator().manual_seed(train.seed)
+    device = torch.device(cfg.runtime.device)
     for index, case in enumerate(cases, 1):
         # One slice keeps memory bounded and exercises the actual readers and cache.
         volume = load_volume(case, central=1)
@@ -56,12 +61,36 @@ def _check_grids(
             raise ValueError(f"SSIM needs at least 11 rows and columns in {grid}")
         if cfg.model.name == "haar" and ((patch or height) % 2 or (patch or width) % 2):
             raise ValueError(f"Haar requires even input dimensions in {grid}")
-        for op in operators:
-            if height % op.sy or width % op.sx:
-                raise ValueError(
-                    f"{grid} incompatible with scale [sx={op.sx}, sy={op.sy}]"
-                )
-            volume.observe(op)
+        rotation = (
+            train.online.rotate90
+            if case.split == "train" and volume.kspace is None
+            else 0
+        )
+        for rotated in [False, True] if 0 < rotation < 1 else [rotation == 1]:
+            if case.split == "train":
+                policy = replace(train.online, rotate90=float(rotated))
+                field, _ = policy.prepare(volume, device, rng)
+            else:
+                field = volume
+            h, w = field.images.shape[-2:]
+            for op in operators:
+                if h % op.sy or w % op.sx:
+                    raise ValueError(
+                        f"{grid}{' rotated 90 degrees' if rotated else ''} "
+                        f"incompatible with scale [sx={op.sx}, sy={op.sy}]"
+                    )
+                if case.split == "train":
+                    observe(
+                        field,
+                        op,
+                        rng,
+                        train.online.chunk_slices,
+                        train.noise_max,
+                        train.noise_min,
+                        train.noise_probability,
+                    )
+                else:
+                    volume.observe(op)
 
 
 def check_training(cfg: ExperimentConfig, cases: list[Case]) -> None:

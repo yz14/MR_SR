@@ -13,6 +13,8 @@ python main.py --config configs/smoke/ip001.json
 
 每次运行创建独立目录，验证结果汇总到 `runs/experiments.csv`。用 `--show` 查看继承、默认值和路径解析后的实际参数。见 [AdamW、余弦退火与在线退化示例](configs/IP-001/adamw_cosine.json) 和 [续训步骤](configs/README.md#从完整轮次继续)。现有 `scripts.sr train --out` 仍按指定目录写出文件。
 
+人工核对时可将 `debug.input_pairs` 设为 6，或运行 `python main.py --config configs/smoke/input_preview.json`。打开运行目录的 `input_preview.html` 对照模型输入、实际增强和 HR。详见[输入预览与读取加速](configs/README.md#核对进入模型的图像)。预览默认关闭。
+
 ## 在本机验证
 
 从仓库根目录打开 PowerShell。本机在 `.venv/smoke` 隔离安装了影像读取与转换依赖，未修改 py314 环境。新机器可在目标 Python 环境用 `python -m pip install -r requirements.txt` 安装训练和测试依赖。下载工具另见[公开样本说明](scripts/download/README.md)。

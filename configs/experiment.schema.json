@@ -3,6 +3,30 @@
     "Augmentation": {
       "additionalProperties": false,
       "properties": {
+        "flip_x_probability": {
+          "default": 0.0,
+          "description": "纯图像训练序列退化前左右翻转概率",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Flip X Probability",
+          "type": "number"
+        },
+        "flip_y_probability": {
+          "default": 0.0,
+          "description": "纯图像训练序列退化前上下翻转概率",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Flip Y Probability",
+          "type": "number"
+        },
+        "rotate90_probability": {
+          "default": 0.0,
+          "description": "纯图像训练序列退化前逆时针转 90° 的概率，同步交换间距",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Rotate90 Probability",
+          "type": "number"
+        },
         "noise_probability": {
           "default": 1.0,
           "description": "每个任务每张 LR 切片独立加噪的概率",
@@ -227,9 +251,30 @@
           "default": null,
           "description": "仅取每例中央若干层，null 使用全部层",
           "title": "Central Slices"
+        },
+        "prefetch": {
+          "default": false,
+          "description": "训练时在 CPU 后台预读下一例，至多额外保留一例",
+          "title": "Prefetch",
+          "type": "boolean"
         }
       },
       "title": "Data",
+      "type": "object"
+    },
+    "Debug": {
+      "additionalProperties": false,
+      "properties": {
+        "input_pairs": {
+          "default": 0,
+          "description": "首个实际训练轮次随机抽取的模型输入与 HR 对数，0 关闭",
+          "maximum": 64,
+          "minimum": 0,
+          "title": "Input Pairs",
+          "type": "integer"
+        }
+      },
+      "title": "Debug",
       "type": "object"
     },
     "Degradation": {
@@ -523,6 +568,23 @@
           "default": null,
           "description": "整图退化并升网格后对齐裁块，null 使用整图",
           "title": "Patch Size"
+        },
+        "degradation_device": {
+          "default": "cpu",
+          "description": "model 可在训练所用 CUDA 上进行图像退化和加噪，原始 K 空间保留 CPU 路径",
+          "enum": [
+            "cpu",
+            "model"
+          ],
+          "title": "Degradation Device",
+          "type": "string"
+        },
+        "chunk_slices": {
+          "default": 8,
+          "description": "GPU 退化每次处理层数，整例 HR 和各任务 LR 仍驻留显存",
+          "exclusiveMinimum": 0,
+          "title": "Chunk Slices",
+          "type": "integer"
         }
       },
       "title": "Preprocessing",
@@ -713,6 +775,9 @@
     },
     "checkpoint": {
       "$ref": "#/$defs/Checkpoint"
+    },
+    "debug": {
+      "$ref": "#/$defs/Debug"
     },
     "loss": {
       "$ref": "#/$defs/Loss"
