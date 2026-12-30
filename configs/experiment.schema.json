@@ -278,6 +278,9 @@
         },
         "prediction_preview": {
           "$ref": "#/$defs/PredictionPreview"
+        },
+        "model_probes": {
+          "$ref": "#/$defs/ModelProbes"
         }
       },
       "title": "Debug",
@@ -379,6 +382,16 @@
           "description": "组内实验名，例如 baseline",
           "pattern": "^[\\w][\\w.-]{0,63}$",
           "title": "Name",
+          "type": "string"
+        },
+        "mode": {
+          "default": "train",
+          "description": "正式训练或独立的固定小样本过拟合测试",
+          "enum": [
+            "train",
+            "overfit"
+          ],
+          "title": "Mode",
           "type": "string"
         },
         "description": {
@@ -507,6 +520,34 @@
       "title": "Model",
       "type": "object"
     },
+    "ModelProbes": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "从正常验证前向中抽取固定整图，诊断模型分量与相对底图增益",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "interval_epochs": {
+          "default": 5,
+          "description": "第 1 轮、每 N 轮及最后一轮采集",
+          "exclusiveMinimum": 0,
+          "title": "Interval Epochs",
+          "type": "integer"
+        },
+        "samples": {
+          "default": 6,
+          "description": "最多保留的验证切片数，切片顺序与种子固定",
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Samples",
+          "type": "integer"
+        }
+      },
+      "title": "ModelProbes",
+      "type": "object"
+    },
     "Optimizer": {
       "additionalProperties": false,
       "properties": {
@@ -569,6 +610,41 @@
         }
       },
       "title": "Optimizer",
+      "type": "object"
+    },
+    "Overfit": {
+      "additionalProperties": false,
+      "properties": {
+        "cases": {
+          "default": 1,
+          "description": "按训练清单顺序取前 N 例",
+          "exclusiveMinimum": 0,
+          "title": "Cases",
+          "type": "integer"
+        },
+        "slices_per_case": {
+          "default": 3,
+          "description": "每例最多取中央 N 层",
+          "exclusiveMinimum": 0,
+          "title": "Slices Per Case",
+          "type": "integer"
+        },
+        "steps": {
+          "default": 250,
+          "description": "过拟合总步数，每步对全部固定样本累积一次更新",
+          "exclusiveMinimum": 0,
+          "title": "Steps",
+          "type": "integer"
+        },
+        "interval_steps": {
+          "default": 25,
+          "description": "初始、每 N 步及末步输出固定样本上的指标与可选预览",
+          "exclusiveMinimum": 0,
+          "title": "Interval Steps",
+          "type": "integer"
+        }
+      },
+      "title": "Overfit",
       "type": "object"
     },
     "Plateau": {
@@ -896,6 +972,9 @@
     },
     "debug": {
       "$ref": "#/$defs/Debug"
+    },
+    "overfit": {
+      "$ref": "#/$defs/Overfit"
     },
     "loss": {
       "$ref": "#/$defs/Loss"

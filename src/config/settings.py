@@ -33,6 +33,9 @@ class Section(BaseModel):
 class Experiment(Section):
     group: Folder = Field(description="方案目录名，例如 IP-001")
     name: Folder = Field(description="组内实验名，例如 baseline")
+    mode: Literal["train", "overfit"] = Field(
+        "train", description="正式训练或独立的固定小样本过拟合测试"
+    )
     description: str = ""
     seed: int = Field(28, ge=0, le=2**64 - 1)
     output_root: Text = Field(
@@ -217,6 +220,29 @@ class PredictionPreview(Section):
         return self
 
 
+class ModelProbes(Section):
+    enabled: bool = Field(
+        False, description="从正常验证前向中抽取固定整图，诊断模型分量与相对底图增益"
+    )
+    interval_epochs: PositiveInt = Field(
+        5, description="第 1 轮、每 N 轮及最后一轮采集"
+    )
+    samples: int = Field(
+        6, ge=1, le=64, description="最多保留的验证切片数，切片顺序与种子固定"
+    )
+
+
+class Overfit(Section):
+    cases: PositiveInt = Field(1, description="按训练清单顺序取前 N 例")
+    slices_per_case: PositiveInt = Field(3, description="每例最多取中央 N 层")
+    steps: PositiveInt = Field(
+        250, description="过拟合总步数，每步对全部固定样本累积一次更新"
+    )
+    interval_steps: PositiveInt = Field(
+        25, description="初始、每 N 步及末步输出固定样本上的指标与可选预览"
+    )
+
+
 class Debug(Section):
     input_pairs: int = Field(
         0,
@@ -226,6 +252,7 @@ class Debug(Section):
     )
     health: Health = Field(default_factory=Health)
     prediction_preview: PredictionPreview = Field(default_factory=PredictionPreview)
+    model_probes: ModelProbes = Field(default_factory=ModelProbes)
 
 
 class Backbone(Section):
@@ -386,10 +413,31 @@ class ExperimentConfig(Section):
     )
     checkpoint: Checkpoint = Field(default_factory=Checkpoint)
     debug: Debug = Field(default_factory=Debug)
+    overfit: Overfit = Field(default_factory=Overfit)
     loss: Loss = Field(default_factory=Loss)
 
     @model_validator(mode="after")
     def resolve_training(self):
+        if self.experiment.mode == "overfit":
+            # Freeze every stochastic input choice in the effective config as
+            # well as at execution. The original file is retained separately.
+            self.data.central_slices = self.overfit.slices_per_case
+            self.data.prefetch = False
+            self.training.epochs = self.overfit.steps
+            self.augmentation = Augmentation(noise_probability=0.0, noise_max=0.0)
+            self.degradation.random_scales = []
+            self.degradation.random_cutoff = None
+            self.degradation.swap_axes = False
+            self.preprocessing.degradation_device = "cpu"
+            self.debug.model_probes.enabled = False
+            if self.debug.prediction_preview.enabled:
+                if not self.debug.prediction_preview.train_samples:
+                    raise ValueError("overfit previews require train_samples")
+                self.debug.prediction_preview.val_samples = 0
+                self.debug.prediction_preview.fixed_samples = True
+                self.debug.prediction_preview.interval_epochs = (
+                    self.overfit.interval_steps
+                )
         if self.augmentation.noise_max is None:
             self.augmentation.noise_max = 0.01 if self.data.datasets else 0.0
         if self.augmentation.noise_min > self.augmentation.noise_max:

@@ -14,12 +14,14 @@
 | 训练预读、几何变换与 GPU 退化 | `src/data/online.py::training_volumes` 预读下一例，`OnlinePolicy.prepare` 处理纯图像变换及设备，`observe` 分层退化、加噪并计算整例尺度。配置在 `ExperimentConfig.train_config`，方向预检在 `src/management/preflight.py::_check_grids` |
 | 输入和 HR 人工核对 | [使用说明](../../configs/README.md#核对进入模型的图像)。`src/training.py::batch_loss` 在模型调用前送出实际图像对，`src/input_preview.py::InputPreview` 独立抽样并写入本地 HTML 和 JSON。核对预览、预读、随机状态和 CUDA 见 `tests/test_online_inputs.py` |
 | 健康监测与损失分解 | [训练诊断](../../configs/README.md#训练诊断)由 `src/config/settings.py::Debug` 开关，`src/experiment.py::fit` 管理轮次。`src/training.py::loss` 传出原始分量，`src/optimization.py::UpdatePolicy.step` 在反缩放后、裁剪前和更新后调用 `src/diagnostics/health.py::HealthMonitor`，独立写入 CSV 和事件日志 |
+| 验证模型探针 | [指标说明](../../configs/README.md#模型探针)。`src/diagnostics/probes.py::ValidationProbes` 复用 `predict` 原始输出和 `predictions.py::ValidationReservoir`，在隔离随机环境中对 CPU 副本调用 `measure`。按注册名用 `register_probe` 扩展，见 `tests/test_model_probes.py` |
+| 小样本过拟合 | [运行说明](../../configs/README.md#固定小样本过拟合)。`experiment.mode=overfit` 在 `management/preflight.py::resolve_cases` 只选训练序列，由 `runner.py` 分流到 `src/diagnostics/overfit.py::run_overfit`。固定样本按切片和任务加权，复用原损失和优化策略。快照按模式隔离，训练集损失不进入验证选模和实验表，见 `tests/test_overfit.py` |
 | 轮末预测与固定样本 | `src/input_preview.py::PairSampler` 采集实际训练对，`src/evaluation.py::predict` 提供验证预测回调。`src/diagnostics/predictions.py::PredictionMonitor` 以独立随机流选样、恢复本地固定样本、隔离额外前向。`gallery.py` 导出离线页面和拼图。诊断设置与影像不进入快照签名，训练、续训及 AMP 一致性测试见 `tests/test_training_debug.py` |
 | 调整投影、倍率、截频或采样起点 | `src/operators.py::Sampling`，参数顺序为 x、y，张量末两维为 y、x。图像与自定义复数频带共用 `frequency_limit`。评测从权重继承固定截止比例 |
 | JSON 实验入口与参数 | [实验指南](../../configs/README.md)、`main.py::main`。单层继承和路径见 `src/config/loader.py::load_config`，参数定义与训练映射见 `src/config/settings.py::ExperimentConfig`、`Model.spec`。字段变化后用 `python -m src.config.schema` 更新编辑器提示 |
 | 预检、快照与实验表 | `src/management/runner.py::execute` 调用 `preflight.py::check_training` 或原有 `fit`。两者共享 `src/experiment.py::prepare_training`。`src/management/records.py` 管理运行目录、数据清单摘要、最佳验证轮次和 CSV。新旧入口对照见 `tests/test_managed_runs.py` |
 | 优化器、调度器和训练精度 | `src/config/settings.py::ExperimentConfig.optimization` 生成策略，`src/optimization.py::Optimization.build` 创建优化器、调度器和 `UpdatePolicy`。后者管理混合精度、梯度反缩放与裁剪。确定性算法的开关由 `runner.execute` 限定到单次运行 |
-| 续训、定期留档与最佳权重 | `src/checkpoints.py::TrainingState.create` 在预检和训练时核对并恢复完整状态。`finish_epoch` 在验证后调度并保存。`src/experiment.py::restore` 读取推理权重。连续训练和续训对照见 `tests/test_training_options.py` |
+| 续训、定期留档与最佳权重 | `src/checkpoints.py::TrainingState.create` 在预检和训练时核对并恢复完整状态。`finish_epoch` 在正式验证后调用 `advance` 调度并保存，独立过拟合按步调用 `advance`。`src/experiment.py::restore` 读取推理权重。连续训练和续训对照见 `tests/test_training_options.py` |
 | 新方案与对照 | `src/models/__init__.py::MODELS`、`src/models/common.py::Prediction`。IP-001 在 `src/models/ip001.py::Relay`，其余对照在 `src/models/controls.py` |
 | 交互训练流程图 | [流程.html](../流程.html) 可离线打开。向 `docs/flow/plans.js` 登记方案，按需覆盖 `pipeline.js` 的步骤。`InPlaneFlow.describe` 计算退化顺序、网格、设备流转和损失，`page.js` 和 `style.css` 负责呈现 |
 | 离线配置与网格 | 见 [使用与维护](../flow/README.md)。`docs/flow/config.js` 校验合并配置，`experiment.js` 映射参数与示例抽样，`grid.js` 检查训练和固定验证网格，`panel.js` 提供手动对齐。修改内置实验或 Schema 后用 `node docs/flow/build-catalog.cjs` 更新离线快照，回归测试见 `tests/flow-pages.test.cjs` |
@@ -32,7 +34,7 @@
 
 ## 数据流与扩展
 
-1. `main.py` 的 JSON 入口与 `scripts/sr.py::main` 的原命令行入口均组装清单、采样条件、模型和实验参数，调用同一训练循环。训练与评测各自读取完整序列，体数据约定为 `[S,1,H,W]`，单次网络输入为 `[N,1,H,W]`。
+1. 正式训练时，`main.py` 的 JSON 入口与 `scripts/sr.py::main` 的原命令行入口均组装清单、采样条件、模型和实验参数，调用同一训练循环。训练与评测各自读取完整序列，体数据约定为 `[S,1,H,W]`，单次网络输入为 `[N,1,H,W]`。
 2. 纯影像可先做整例几何变换，`training_operator` 逐例选取训练倍率与截止比例，`online.observe` 分派至原始复数截频或 `Sampling.degrade`。按任务逐切片加噪，评测使用固定退化。用 `volumes.intensity` 统一强度单位，再由 `Sampling.lift` 升网格。模型只收到底图和条件，禁止传入真值条带。
 3. 新方法在 `src/models/` 实现 `forward(base, op, spacing, *, hard)`，返回至少含 `image` 的 `Prediction`，在 `MODELS` 注册构造器。主干接收宽度、深度及可选卷积核与残差缩放参数。仅有最终图时自动使用重建损失。补充模型特有的约束测试。
 4. `python -m pytest -q tests` 覆盖投影恒等式、网络接力、真实清单格式的合成小实验及配对统计。具体环境见根目录 README。

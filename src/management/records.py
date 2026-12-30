@@ -83,6 +83,7 @@ def _splits(cfg: ExperimentConfig, cases: list[Case]) -> dict:
             / filename
             for name in data.datasets
             for split, filename in LISTS.items()
+            if cfg.experiment.mode != "overfit" or split == "train"
         }
     result = {
         "list_sha256": {
@@ -91,7 +92,7 @@ def _splits(cfg: ExperimentConfig, cases: list[Case]) -> dict:
             if p.is_file()
         }
     }
-    for split in ("train", "val"):
+    for split in ("train",) if cfg.experiment.mode == "overfit" else ("train", "val"):
         subset = select(cases, split)
         patients = cohort(subset)
         result[split] = {

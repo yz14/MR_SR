@@ -1,0 +1,18 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "../IP-001/baseline.json",
+  "experiment": {
+    "mode": "overfit",
+    "name": "overfit",
+    "output_root": "runs/diagnostics",
+    "description": "用固定 IXI T1 中央切片检查模型学习能力。仅使用训练集。"
+  },
+  "overfit": { "cases": 1, "slices_per_case": 3, "steps": 250, "interval_steps": 25 },
+  "preprocessing": { "patch_size": 64 },
+  "training": { "tasks": ["xy"], "batch_size": 3 },
+  "optimizer": { "lr": 0.001 },
+  "debug": {
+    "health": { "enabled": true, "interval_steps": 10, "update_interval_steps": 25 },
+    "prediction_preview": { "enabled": true, "train_samples": 3, "val_samples": 0 }
+  }
+}

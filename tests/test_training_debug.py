@@ -1,7 +1,5 @@
 """Diagnostics are observers. Numerical results must stay identical across resume."""
 
-import csv
-import json
 import random
 
 import numpy as np
@@ -9,7 +7,7 @@ import pytest
 import torch
 from PIL import Image
 
-from src.config import load_config
+from debug_support import load, read, rows, same_training
 from src.config.settings import Health
 from src.diagnostics.health import HealthMonitor
 from src.diagnostics.predictions import isolated_inference
@@ -17,58 +15,6 @@ from src.management.runner import execute
 from src.operators import Sampling
 from src.optimization import Optimization, UpdatePolicy
 from src.paths import local_path
-
-
-def load(tmp_path, base):
-    path = tmp_path / "experiment.json"
-    path.write_text(json.dumps(base), encoding="utf-8")
-    return load_config(path, project=tmp_path)
-
-
-def read(path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def rows(path):
-    with path.open(encoding="utf-8", newline="") as stream:
-        return list(csv.DictReader(stream))
-
-
-def saved(path):
-    return torch.load(path, weights_only=True, map_location="cpu")
-
-
-def equal(a, b):
-    if isinstance(a, torch.Tensor):
-        assert torch.equal(a, b)
-    elif isinstance(a, dict):
-        assert a.keys() == b.keys()
-        for k in a:
-            if k not in {"seconds", "median_seconds"}:
-                equal(a[k], b[k])
-    elif isinstance(a, (list, tuple)):
-        for x, y in zip(a, b, strict=True):
-            equal(x, y)
-    else:
-        assert a == b
-
-
-def same_training(run, other):
-    a, b = (saved(p / "last.pt") for p in (run, other))
-    for k in (
-        "state_dict",
-        "best_weights",
-        "optimizer",
-        "scaler",
-        "scheduler",
-        "signature",
-        "history",
-        "best_report",
-        "rng",
-    ):
-        equal(a[k], b[k])
-    assert a["details"]["best_epoch"] == b["details"]["best_epoch"]
-    assert "debug" not in b["signature"] and "debug" not in b["details"]
 
 
 @pytest.mark.parametrize(
@@ -109,6 +55,7 @@ def test_exact_training_resume_and_fixed_images(tmp_path, base, device, precisio
     assert not (plain / "debug").exists()
     base["debug"] = {
         "input_pairs": 6,
+        "model_probes": {"enabled": True, "interval_epochs": 1, "samples": 1},
         "health": {"enabled": True, "interval_steps": 1},
         "prediction_preview": {"enabled": True, "train_samples": 6, "val_samples": 1},
     }
@@ -120,6 +67,14 @@ def test_exact_training_resume_and_fixed_images(tmp_path, base, device, precisio
     root = run / "debug" / "predictions"
     resume = restarted / "debug" / "predictions"
     a, b = read(root / "samples.json"), read(resume / "samples.json")
+    probes = rows(run / "debug/probes/metrics.csv")
+    assert probes[1:] == rows(restarted / "debug/probes/metrics.csv")
+    assert len(probes) == 2 and probes[0]["base_rmse"] == probes[1]["base_rmse"]
+    for item in probes:
+        assert int(item["case_number"]) == a["val"][0]["case_number"]
+        assert int(item["slice"]) == a["val"][0]["slice"]
+        assert item["weight_mean"] == "0.5" and item["weight_std"] == "0.0"
+        assert "patient-" not in str(item) and str(tmp_path) not in str(item)
     assert a == b and a["train_source_epoch"] == 1
     assert a["train"] == read(run / "input_preview.json")["pairs"]
     assert all(
@@ -151,10 +106,14 @@ def test_exact_training_resume_and_fixed_images(tmp_path, base, device, precisio
         base["debug"] = {}
         no_debug = execute(load(tmp_path, base))
         same_training(plain, no_debug)
-        base["debug"] = {"prediction_preview": {"enabled": True}}
+        base["debug"] = {
+            "prediction_preview": {"enabled": True},
+            "model_probes": {"enabled": True, "samples": 1},
+        }
         base["checkpoint"]["resume_from"] = str(plain / "epoch_0001.pt")
         late = execute(load(tmp_path, base))
         same_training(plain, late)
+        assert probes[1:] == rows(late / "debug/probes/metrics.csv")
         assert read(late / "debug/predictions/samples.json")["train_source_epoch"] == 2
 
 
@@ -216,6 +175,7 @@ def test_kspace_no_auxiliary_and_exact_preview(tmp_path, base):
         cases.append(Case(split, split, "T1", path, "kspace", kspace_path=path))
     base["debug"] = {
         "health": {"enabled": True},
+        "model_probes": {"enabled": True},
         "prediction_preview": {"enabled": True},
     }
     run = tmp_path / "kspace"
@@ -245,6 +205,12 @@ def test_kspace_no_auxiliary_and_exact_preview(tmp_path, base):
         pred = model(lifted, op, volume.spacing).image
     expected = float((pred - volume.images / factor).abs().mean())
     assert read(root / "epoch_0001.json")["val"][0]["prediction_mae"] == expected
+    (item,) = rows(run / "debug/probes/metrics.csv")
+    assert item["source"] == "kspace" and item["corner_rms"] and item["xy_rmse"]
+    assert item["constraint_rms"] == item["target_u_rms"] == item["corner_rmse"] == ""
+    assert float(item["sr_rmse"]) == pytest.approx(
+        float((pred - volume.images / factor).square().mean().sqrt())
+    )
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
@@ -292,6 +258,7 @@ def test_interval_val_only_and_no_extra_validation(tmp_path, base, monkeypatch):
     base.update(
         training={"epochs": 4, "batch_size": 2, "tasks": ["xy"]},
         debug={
+            "model_probes": {"enabled": True, "interval_epochs": 3},
             "prediction_preview": {
                 "enabled": True,
                 "train_samples": 0,
@@ -299,7 +266,7 @@ def test_interval_val_only_and_no_extra_validation(tmp_path, base, monkeypatch):
                 "fixed_samples": False,
                 "save_png": False,
                 "show_error_maps": False,
-            }
+            },
         },
     )
     cfg = load(tmp_path, base)
@@ -307,6 +274,13 @@ def test_interval_val_only_and_no_extra_validation(tmp_path, base, monkeypatch):
     assert not (tmp_path / "runs").exists()
     run = execute(cfg)
     assert len(calls) == 4
+    summary = rows(run / "debug/probes/summary.csv")
+    assert [(i["epoch"], i["samples"]) for i in summary] == [
+        ("1", "2"),
+        ("3", "2"),
+        ("4", "2"),
+    ]
+    assert len({i["base_rmse"] for i in summary}) == 1
     root = run / "debug/predictions"
     assert not (root / "train_samples.pt").exists() and not (root / "val").exists()
     assert sorted(f.name for f in root.glob("epoch_*.json")) == [
@@ -403,6 +377,10 @@ def test_nonfinite_alert(tmp_path, kind):
     [
         ("health", {"interval_steps": 0}),
         ("health", {"module_gradients": 1}),
+        ("model_probes", {"interval_epochs": 0}),
+        ("model_probes", {"enabled": "true"}),
+        ("model_probes", {"samples": 0}),
+        ("model_probes", {"samples": 65}),
         ("prediction_preview", {"train_samples": 65}),
         ("prediction_preview", {"enabled": True, "val_samples": 0, "train_samples": 0}),
         (

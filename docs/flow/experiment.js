@@ -74,6 +74,8 @@ const FlowExperiment = (() => {
 
   function project(input, available, source='内置实验') {
     const cfg = FlowConfig.complete(input);
+    requireValue(cfg.experiment.mode !== 'overfit',
+      '当前图示展示正式训练。固定小样本过拟合测试请查看运行目录的 overfit/summary.json 和可选的 overfit/predictions/index.html。');
     const {data, runtime:r={}, model:m={}, training:t={}, degradation:d={}, preprocessing:p={},
       augmentation:a={}, loss={}, optimizer={}, scheduler={}, debug={}} = cfg;
     const name = cfg.experiment.name;

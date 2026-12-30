@@ -72,9 +72,12 @@ def prepare_training(
     config: TrainConfig,
     device: str,
     init: Path | None = None,
+    *,
+    training_only: bool = False,
 ) -> tuple[list[Case], list[Case], nn.Module, torch.Generator, dict]:
     """Shared initialization for training and a write-free preflight."""
-    train, val = select(cases, "train"), select(cases, "val")
+    train = select(cases, "train")
+    val = [] if training_only else select(cases, "val")
     if set(cohort(train)) & set(cohort(val)):
         raise ValueError("Subject crosses splits")
     torch.manual_seed(config.seed)
@@ -100,6 +103,8 @@ def prepare_training(
     if init is not None:
         previous, parent = restore(init, device)
         for key in ("train_patients", "val_patients", "sampling", "modalities"):
+            if training_only and key != "sampling" and set(details[key]) <= set(parent[key]):
+                continue
             if parent[key] != details[key]:
                 raise ValueError(f"Incompatible warm-start {key}")
         for key, default in (
@@ -135,7 +140,9 @@ def fit(
     state = TrainingState.create(
         model, rng, details, options or Optimization(), checkpoint, train, val
     )
-    if debug is not None and (debug.health.enabled or debug.prediction_preview.enabled):
+    if debug is not None and (
+        debug.health.enabled or debug.prediction_preview.enabled or debug.model_probes.enabled
+    ):
         output = local_path(output, reserve=60)
     output.mkdir(parents=True, exist_ok=True)
     history = state.history
@@ -152,13 +159,18 @@ def fit(
     elapsed = history[-1]["seconds"] if history else 0
     start = perf_counter()
     first_epoch = len(history) + 1
-    health = predictions = None
+    health = predictions = probes = None
     if debug is not None:
         preview_pairs = preview_pairs or debug.input_pairs
     if debug is not None and debug.health.enabled:
         from .diagnostics.health import HealthMonitor
 
         health = HealthMonitor(output, debug.health)
+    if debug is not None and debug.model_probes.enabled:
+        from .diagnostics.predictions import isolated_rng
+        from .diagnostics.probes import ValidationProbes
+
+        probes = ValidationProbes(output, model_spec["name"], config.seed, debug.model_probes)
     if debug is not None and debug.prediction_preview.enabled:
         from .diagnostics.predictions import PredictionMonitor
 
@@ -198,6 +210,7 @@ def fit(
             stats["lr"] = lr
         if health is not None:
             health.finish_epoch(stats)
+        active_probes = probes.start(epoch, config.epochs) if probes else None
         dev = evaluate(
             model,
             val,
@@ -205,7 +218,11 @@ def fit(
             config.batch_size,
             config.central,
             preview=predictions.validation if predictions else None,
+            probes=active_probes,
         )
+        if active_probes is not None:
+            with isolated_rng(state.update.device):
+                active_probes.finish()
         if predictions is not None:
             predictions.finish(model)
         history.append(

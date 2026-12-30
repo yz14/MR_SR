@@ -17,7 +17,9 @@ python main.py --config configs/smoke/ip001.json
 
 人工核对时可将 `debug.input_pairs` 设为 6，或运行 `python main.py --config configs/smoke/input_preview.json`。打开运行目录的 `input_preview.html` 对照模型输入、实际增强和 HR。详见[输入预览与读取加速](configs/README.md#核对进入模型的图像)。预览默认关闭。
 
-要查看梯度、实际参数更新、逐任务损失和轮末预测，运行 `python main.py --config configs/smoke/training_debug.json`。打开运行目录中的 `debug/predictions/index.html` 切换轮次，查看 `debug/health/epochs.csv` 比较各轮统计。两个开关默认关闭，详见[训练诊断](configs/README.md#训练诊断)。
+要查看梯度、参数更新、逐任务损失、轮末预测和模型探针，运行 `python main.py --config configs/smoke/training_debug.json`。在运行目录打开 `debug/predictions/index.html` 切换轮次，查看 `debug/health/epochs.csv` 和 `debug/probes/summary.csv` 对照训练健康与接力增益。诊断默认关闭，详见[训练诊断](configs/README.md#训练诊断)。
+
+要检查模型能否学会固定的训练样本，运行 `python main.py --config configs/smoke/overfit.json`。查看 `overfit/summary.json` 中的损失降幅和相对底图的 MAE 改善，再打开 `overfit/predictions/index.html` 比较第 0 步与第 250 步。该模式仅使用训练影像，结果与正式验证和实验汇总隔离。详见[固定小样本过拟合](configs/README.md#固定小样本过拟合)。
 
 ## 在本机验证
 

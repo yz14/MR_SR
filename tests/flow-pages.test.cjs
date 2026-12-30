@@ -75,6 +75,13 @@ test('debug sections accept the training overlay and reject unusable outputs', a
   assert.throws(()=>check({save_png:false,save_html:false}),/PNG/);
   assert.throws(()=>check({interval_epochs:0}),/interval_epochs/);
   assert.equal(check({val_samples:0}).debug.prediction_preview.fixed_samples,true);
+  assert.throws(()=>config.complete({...catalog.baseline,debug:{model_probes:{samples:0}}}),/samples/);
+});
+
+test('do not project an overfit-only experiment as a validation workflow', async () => {
+  const name = 'overfit.json';
+  const raw = readFileSync(path.join(docs,'../configs/smoke',name),'utf8');
+  await assert.rejects(experiment.importFiles([{name,size:raw.length,text:async()=>raw}],plans),/overfit\/summary/);
 });
 
 test('preserve the exact exclusive FFT edge, recompute for patch projection', () => {

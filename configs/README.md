@@ -33,7 +33,8 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | [baselines/direct.json](baselines/direct.json) | 跨目录继承 IP-001 的数据和训练预算，换用 Direct 模型，仅监督最终图像 |
 | [smoke/ip001.json](smoke/ip001.json) | 每例仅取中央 1 层，训练块 16 × 16，宽度 4、深度 1 |
 | [smoke/input_preview.json](smoke/input_preview.json) | 在 IXI T1 上训练小模型 1 轮。每例取中央 3 层，整图输入，示例强制左右翻转，随机旋转、截频、加噪，输出 6 对图像到 `runs/previews` 下的独立目录 |
-| [smoke/training_debug.json](smoke/training_debug.json) | 在 IXI T1 上训练小模型 3 轮，开启健康监测、损失分解、输入核对、固定 Train / Val 样本和逐轮快照。用于验证诊断流程 |
+| [smoke/training_debug.json](smoke/training_debug.json) | 在 IXI T1 上训练小模型 3 轮，开启健康监测、损失分解、输入核对、固定 Train / Val 样本、模型探针和逐轮快照。用于验证诊断流程 |
+| [smoke/overfit.json](smoke/overfit.json) | 单独用 IXI T1 的 1 个训练序列、中央 3 层和固定 64 × 64 窗口跑 250 步，检查 IP-001 是否能学会同一小组输入 |
 
 例如 `configs/IP-001/scale4.json` 只改变倍率及实验标识。
 
@@ -62,7 +63,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 
 | 分组 | 调整方法 |
 |---|---|
-| `experiment` | `group` 和 `name` 是目录名，必填。`seed` 默认 28，控制 PyTorch、独立采样生成器、Python 和 NumPy 的随机状态。`description` 记录目的，`output_root` 默认 `runs` |
+| `experiment` | `mode` 默认 `train`，设为 `overfit` 可单独测试小样本。`group` 和 `name` 是目录名，必填。`seed` 默认 28，控制 PyTorch、独立采样生成器、Python 和 NumPy 的随机状态。`description` 记录目的，`output_root` 默认 `runs` |
 | `runtime` | `device` 可设 `cpu` 或 `cuda:0` 等，`threads` 控制 PyTorch CPU 线程数。默认 FP32，`mixed_precision` 和 `deterministic` 均关闭 |
 | `data` | 在 `datasets_root` 下按 `datasets` 的顺序合并已规整的数据集，如 `["IXI", "M4Raw"]`。混合模态时注意将 `modality` 设为 `null` 或所需序列。旧版 CSV 入口设置 `datasets: []`、`manifest` 和 `root`。`central_slices: null` 使用全部切片 |
 | `preprocessing` | `patch_size: null` 训练整图，否则先整图退化和升网格，再同窗裁块。块边长需与每个训练倍率对齐。验证始终使用原生整图 |
@@ -73,7 +74,8 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | `loss` | 主损失沿用重建 L1，`auxiliary` 为可用分量 L1 均值的权重，0 关闭。真实复数 K 空间的序列仅使用重建损失 |
 | `optimizer`、`scheduler` | 默认 Adam、初始学习率 0.0001、固定学习率。调度器在每轮验证后更新 |
 | `checkpoint` | 默认导出最佳权重并保留最近一轮完整状态。可指定留档间隔与续训来源 |
-| `debug` | `input_pairs` 控制首次训练输入核对，取 0 到 64。另有 `health` 和 `prediction_preview` 两个独立开关。三者默认全部关闭 |
+| `debug` | `input_pairs` 控制首次训练输入核对，取 0 到 64。`health`、`prediction_preview` 和 `model_probes` 分别控制健康监测、预测图和模型探针。默认全部关闭 |
+| `overfit` | 仅 `experiment.mode` 为 `overfit` 时生效。`cases`、`slices_per_case`、`steps`、`interval_steps` 分别控制序列数、每例中央层数、总更新步数和输出间隔 |
 
 ### 核对进入模型的图像
 
@@ -98,7 +100,8 @@ python main.py --config configs/smoke/input_preview.json
 {
   "debug": {
     "health": { "enabled": true },
-    "prediction_preview": { "enabled": true }
+    "prediction_preview": { "enabled": true },
+    "model_probes": { "enabled": true, "interval_epochs": 5, "samples": 6 }
   }
 }
 ```
@@ -125,6 +128,35 @@ python main.py --config configs/smoke/input_preview.json
 - `save_png` 和 `save_html` 默认 true，至少开启一个。仅保存 HTML 时图像嵌入各轮页面。每轮的 `epoch_*.json` 保存指标，固定样本的元数据写入 `samples.json`，重新抽样时随各轮 JSON 保存。
 - 续训从原快照所在目录的 `debug/predictions/train_samples.pt` 读取固定训练输入。文件缺失或采样数、训练签名不匹配时会提示并重新留样，`train_source_epoch` 记录实际来源轮次。训练快照和推理权重不包含预览图像。新运行只写本次的诊断记录。
 - 监测可在续训时开关。图像和缓存仅在本地使用，按源影像权限保管。统计、CPU 传输、额外训练样本推理和编码都会增加耗时，性能对比时关闭诊断。
+
+### 模型探针
+
+只需在正式训练的 `debug.model_probes` 下设 `enabled: true`。每次选取至多 `samples` 张验证整图（默认 6，范围 1 到 64），在第 1 轮、每隔 `interval_epochs` 轮及末轮记录。复用正常验证的前向结果，只将选中切片的副本传到 CPU。固定种子与数据次序下，抽到的切片跨轮次和续训保持一致。验证预览使用固定样本且数量相同时，`sample` 对应图中的列号。
+
+先读 `debug/probes/summary.csv` 看趋势，再查 `metrics.csv` 的单层指标。汇总对抽中的切片按 `image` 和 `kspace` 分开取算术平均。误差在实际 LR 归一化尺度上计算，PSNR 取单位动态范围。相对改善均为 `1 − 新误差 / 参照误差`，大于 0 表示改善。参照为 0 时比值留空。探针不参与反向传播、调度和选模。
+
+| 想回答的问题 | 重点看哪些列 |
+|---|---|
+| 最终结果优于升网格底图吗？ | `base_rmse` 对比 `sr_rmse`，结合 `rmse_improvement`、`psnr_gain_db`。所有模型均提供。该底图就是实际输入，`residual_rms` 是预测相对输入的改变量 |
+| 横纵和角频带是否学到了信号？ | IP-001 用 `u_rms`、`v_rms`、`corner_rms` 对照各自的 `target_*_rms`，并查 `*_rmse`。两条接力的 `c1_rmse`、`c2_rmse` 共用角频带真值 |
+| 接力和融合是否有用？ | `uv_rmse` 是底图 + u + v 的误差。分别加 c1、c2 得 `xy_rmse`、`yx_rmse`。等权再投影得 `equal_rmse`。实际输出相对 uv 和较好单路的改善分别是 `corner_improvement`、`fusion_improvement`。后者按逐层较好单路比较 |
+| 两路是否存在差异？ | `path_difference_rms` 衡量 c1 与 c2 的距离，`weight_mean`、`weight_std` 描述 c1 权重。等权版本应为 0.5 和 0。单路模型的缺失分支留空 |
+| 硬投影是否保持已知频带？ | `constraint_rms` 是对 SR − 底图施加已知子空间投影后的 RMS。线性 F 或 B 整图应接近 0。复数 K 空间经 RSS 合成后无对应线性真值，约束、真值分量和分量误差留空，仍可查看预测分量幅度和图像误差 |
+
+### 固定小样本过拟合
+
+```powershell
+python main.py --config configs/smoke/overfit.json --check
+python main.py --config configs/smoke/overfit.json
+```
+
+也可复制任一完整实验，设 `experiment.mode` 为 `overfit`。原始配置和实际生效设置分别保存在 `config.json` 和 `config_resolved.json`。可先用 `--show` 核对。预检对选中的训练样本运行前向和反向，不更新参数，不创建运行目录。
+
+1. 按清单顺序选择前 `cases` 个训练序列，每例最多取中央 `slices_per_case` 层。沿用数据集索引和分组核查，仅加载训练影像。固定倍率与截止，关闭预取、随机变换、交换倍率、随机截频和噪声。一次性在 CPU 完成整图退化、按任务归一化、升网格和可用的真值分解。指定窗口时取对齐采样网格的中央块，无窗口时保留整图。固定样本驻留 CPU。
+2. 每一步按 `batch_size` 分批送入训练设备，遍历全部固定切片和所选任务，按切片数累积梯度，最后统一更新一次。沿用模型、损失、优化器、精度和梯度裁剪。示例只选 xy。每步更新后用 FP32 在同一小组上测量，调度器按步推进，Plateau 监控该组损失。总步数取 `overfit.steps`，覆盖 `training.epochs`。
+3. 查看 `overfit/summary.json` 中的 `loss_reduction`（相对第 0 步）、`improved`（最终损失是否下降）、`beats_input`（最终 SR MAE 是否小于底图 MAE）和 `best_step`。先确认损失下降，再检查是否超过底图。两项只用于诊断学习能力，泛化性能仍需看正式验证。这里不访问验证影像，不启用验证探针，不写正式的验证报告和实验汇总表。
+4. `overfit/metrics.csv` 在起点、每 `interval_steps` 步和末步记录。MAE、MSE 按切片及任务等权，PSNR 由汇总 MSE 计算，分量 RMS 仅统计 xy。打开 `debug.prediction_preview.enabled` 后，在 `overfit/predictions/index.html` 按步比较相同训练列。支持原有输入预览、健康监测和损失分解，`debug/health` 把本次运行段汇成一轮，`steps.csv` 记录更新前的训练量。
+5. 权重与快照单独保存在 `overfit/`。按原 `checkpoint` 开关，`best.pt` 取更新后固定组损失最小的一步，`last.pt` 在输出步保存，`epoch_NNNN.pt` 按 `save_interval` 步留档。用 `checkpoint.resume_from` 指向完整快照并提高总步数即可继续。新目录从恢复步开始导出，摘要保留最初第 0 步的基准。正式训练与过拟合快照不可混用。
 
 ### 训练增强与读取性能
 
@@ -172,7 +204,7 @@ python main.py --config configs/smoke/input_preview.json
 
 ## 保存与重跑
 
-运行目录形如 `runs/IP-001/baseline/年月日_时分秒_微秒_seed28/`，同时启动的同名实验也分开保存。
+正式训练的运行目录形如 `runs/IP-001/baseline/年月日_时分秒_微秒_seed28/`，同时启动的同名实验也分开保存。下表列出正式训练的记录，过拟合模式的文件见[固定小样本过拟合](#固定小样本过拟合)。
 
 | 文件 | 内容 |
 |---|---|
@@ -215,3 +247,5 @@ python main.py --config configs/IP-001/resume.json
 ## 新增模型
 
 复用 Restorer 的模型在 `src/models/__init__.py` 的 `MODELS` 注册后即可由配置选择，构造器需接收宽度、深度和主干关键字参数。需要其他参数时同步扩展 `src/config/settings.py` 中的模型参数类型与 `Model.spec()`，确保 `build_model` 和 `restore` 可由同一份参数重建网络。优化、精度和续训逻辑分别由 `src/optimization.py`、`src/checkpoints.py` 统一处理。配置定义或注册表变动后，从根目录运行 `python -m src.config.schema` 更新编辑器提示，再执行 `python -m pytest -q tests`。
+
+需要专属探针时，在 `src/diagnostics/probes.py` 中用 `@register_probe("模型注册名")` 注册一个接收 `Sample` 的函数。输入包含 CPU 底图、HR、预测分量副本、采样算子及原始 K 空间标记。返回列名固定的标量字典，以 `None` 标记不可用项，避免覆盖公共列。未注册专属探针的模型自动保留底图和最终输出比较。更新配置 Schema 后也要运行 `node docs/flow/build-catalog.cjs` 同步离线页面。

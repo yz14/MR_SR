@@ -20,7 +20,12 @@ def resolve_cases(cfg: ExperimentConfig) -> list[Case]:
         cases = read_manifest(Path(data.manifest), Path(data.root), data.modality)
     else:
         cases = read_datasets(Path(data.datasets_root), data.datasets, data.modality)
-    for split in ("train", "val"):
+    diagnostic = cfg.experiment.mode == "overfit"
+    if diagnostic:
+        cases = select(cases, "train")[: cfg.overfit.cases]
+        if len(cases) < cfg.overfit.cases:
+            raise ValueError("overfit.cases exceeds available training sequences")
+    for split in ("train",) if diagnostic else ("train", "val"):
         selected = select(cases, split)
         if cfg.degradation.family == "B" and any(
             c.kspace_path or c.format == "kspace" for c in selected

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from ..training import TrainConfig
 
 
-class ValidationSamples:
+class ValidationReservoir:
     """A reproducible reservoir over slices of the normal validation pass."""
 
     def __init__(self, count, seed, epoch):
@@ -30,16 +30,28 @@ class ValidationSamples:
         self.seen = 0
         self.items = []
 
-    def capture(self, index, volume, op, start, base, output, scale):
-        for row in range(len(base)):
+    def selected(self, size):
+        """Yield only selected rows. Append/replace each item before advancing."""
+        for row in range(size):
             self.seen += 1
             slot = (
                 len(self.items)
                 if self.seen <= self.count
                 else self.random.randrange(self.seen)
             )
-            if slot >= self.count:
-                continue
+            if slot < self.count:
+                yield row, slot
+
+    def put(self, slot, item):
+        if slot == len(self.items):
+            self.items.append(item)
+        else:
+            self.items[slot] = item
+
+
+class ValidationSamples(ValidationReservoir):
+    def capture(self, index, volume, op, start, base, output, scale):
+        for row, slot in self.selected(len(base)):
             pixels = torch.stack(
                 (
                     base[row, 0].detach().float().cpu(),
@@ -70,10 +82,19 @@ class ValidationSamples:
             )
             # output is the normalized prediction, before predict() restores intensity.
             item = (Pair(pixels, info), output[row, 0].detach().float().clone())
-            if slot == len(self.items):
-                self.items.append(item)
-            else:
-                self.items[slot] = item
+            self.put(slot, item)
+
+
+@contextmanager
+def isolated_rng(device):
+    """Keep diagnostic calculations out of all training random streams."""
+    py, np_state = random.getstate(), np.random.get_state()
+    with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
+        try:
+            yield
+        finally:
+            random.setstate(py)
+            np.random.set_state(np_state)
 
 
 @contextmanager
@@ -81,11 +102,7 @@ def isolated_inference(model):
     """Extra inference must not advance RNGs or leave a different module mode."""
     device = next(model.parameters()).device
     modes = [(m, m.training) for m in model.modules()]
-    py, np_state = random.getstate(), np.random.get_state()
-    with (
-        torch.random.fork_rng(devices=[device] if device.type == "cuda" else []),
-        torch.inference_mode(),
-    ):
+    with isolated_rng(device), torch.inference_mode():
         buffers = [(b, b.clone()) for b in model.buffers()]
         try:
             model.eval()
@@ -95,8 +112,6 @@ def isolated_inference(model):
                 b.copy_(old)
             for m, training in modes:
                 m.training = training
-            random.setstate(py)
-            np.random.set_state(np_state)
 
 
 def training_predictions(model, pairs):

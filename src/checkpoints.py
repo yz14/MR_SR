@@ -102,6 +102,8 @@ class TrainingState:
                 "device": str(update.device),
                 "threads": torch.get_num_threads(),
             }
+            if "mode" in details:
+                signature["mode"] = details["mode"]
         state = cls(model, rng, details, optimizer, scheduler, update, signature)
         if policy.resume_from:
             state.resume(policy.resume_from)
@@ -134,11 +136,17 @@ class TrainingState:
         }
         if not required.issubset(saved):
             raise ValueError("Incomplete checkpoint.resume_from")
+        mode = self.signature.get("mode", "train")
+        previous = saved["signature"].get("mode", "train")
+        if previous != mode:
+            raise ValueError(f"Incompatible resume_from mode: {previous} -> {mode}")
         for key, value in self.signature.items():
             if saved["signature"].get(key) != value:
                 raise ValueError(f"Incompatible resume_from {key}")
         completed = saved["epoch"]
         if completed >= self.details["train"]["epochs"]:
+            if mode == "overfit":
+                raise ValueError(f"overfit.steps must exceed resumed step {completed}")
             raise ValueError(f"training.epochs must exceed resumed epoch {completed}")
         self.history = saved["history"]
         if (
@@ -155,7 +163,7 @@ class TrainingState:
             self.update.scaler.load_state_dict(saved["scaler"])
         self.best_weights = saved["best_weights"]
         self.best_report = saved["best_report"]
-        for key in ("best_epoch", "parent"):
+        for key in ("best_epoch", "parent", "initial_metrics"):
             if key in saved["details"]:
                 self.details[key] = saved["details"][key]
         self.details["resumed_epoch"] = completed
@@ -184,6 +192,10 @@ class TrainingState:
 
     def finish_epoch(self, epoch: int, output: Path, policy: CheckpointPolicy):
         score = self.history[-1]["val"]["fg_nrmse"]
+        self.advance(epoch, output, policy, score)
+
+    def advance(self, epoch: int, output: Path, policy: CheckpointPolicy, score: float):
+        """Advance the schedule and save a completed optimization boundary."""
         if isinstance(self.scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
             self.scheduler.step(score)
         elif self.scheduler is not None:

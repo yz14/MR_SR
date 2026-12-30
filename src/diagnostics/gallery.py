@@ -59,7 +59,7 @@ def _tile(values, low, span, side, error):
     return ImageOps.contain(tile, (side, side), Image.Resampling.NEAREST)
 
 
-def _sheet(split, epoch, items, metrics, options):
+def _sheet(split, epoch, items, metrics, options, overfit=False):
     labels = ["Input", "Prediction", "HR"]
     if options.show_error_maps:
         labels += ["Input error", "SR error"]
@@ -71,16 +71,15 @@ def _sheet(split, epoch, items, metrics, options):
     ink, accent = "#1e3449", "#006e75"
     big, normal, small = _font(18), _font(15), _font(13)
     draw.rectangle((0, 0, width, 39), fill=ink)
-    draw.text(
-        (14, 10), f"{split.upper()}    /    EPOCH {epoch:04d}", fill="white", font=big
-    )
+    caption = "OVERFIT    /    STEP" if overfit else f"{split.upper()}    /    EPOCH"
+    draw.text((14, 10), f"{caption} {epoch:04d}", fill="white", font=big)
     draw.text((14, 59), "Slice PSNR", font=normal, fill=ink)
     draw.text((14, 80), "Base / SR (dB)", font=small, fill=accent)
     for j, label in enumerate(labels):
         mid = top + j * (side + gap) + side // 2
         draw.text((14, mid - 14), label, fill=accent if j in (1, 4) else ink, font=big)
         note = (
-            ["Lifted LR", "Epoch end", "Reference"][j]
+            ["Lifted LR", "Fixed set" if overfit else "Epoch end", "Reference"][j]
             if j < 3
             else f"Absolute x{options.error_multiplier:g}"
         )
@@ -157,12 +156,14 @@ def _page(title, body):
     ).encode()
 
 
-def _section(split, src, items, metrics, source_epoch):
+def _section(split, src, items, metrics, source_epoch, overfit=False):
     label = (
         f"训练样本 · 取自第 {source_epoch} 轮"
         if split == "train"
         else "验证样本 · 复用本轮正式验证预测"
     )
+    if overfit:
+        label = "固定训练样本 · 无随机增强"
     rows = []
     for i, ((pair, _), stats) in enumerate(zip(items, metrics), 1):
         p = pair.info
@@ -196,18 +197,24 @@ def _section(split, src, items, metrics, source_epoch):
     )
 
 
-def _index(root):
+def _index(root, prefix):
+    title, unit = (
+        ("固定小样本过拟合", "步") if prefix == "step" else ("轮末预测核对", "轮")
+    )
     epochs = sorted(
-        int(f.stem[6:]) for f in root.glob("epoch_*.html") if f.stem[6:].isdigit()
+        int(f.stem.split("_")[-1])
+        for f in root.glob(prefix + "_*.html")
+        if f.stem.split("_")[-1].isdigit()
     )
     options = "".join(
-        f'<option value="epoch_{e:04d}.html">第 {e} 轮</option>' for e in epochs
+        f'<option value="{prefix}_{e:04d}.html">第 {e} {unit}</option>' for e in epochs
     )
     body = (
-        """<header><h1>轮末预测核对</h1><button id="prev">上一轮</button>
-    <select aria-label="轮次" id="epoch">"""
+        f"""<header><h1>{title}</h1><button id="prev">上一{unit}</button>
+    <select aria-label="选择{unit}数" id="epoch">"""
         + options
-        + """</select><button id="next">下一轮</button>
+        + f'</select><button id="next">下一{unit}</button>'
+        + """
     <a id="open" target="_blank" rel="noopener">单独打开</a></header>
     <iframe title="预测对照" id="sheet"></iframe><script>
     const q=id=>document.getElementById(id), menu=q('epoch');
@@ -223,14 +230,17 @@ def _index(root):
     show(menu.length-1);
     </script>"""
     )
-    _write(root / "index.html", _page("轮末预测核对", body))
+    _write(root / "index.html", _page(title, body))
 
 
-def write_gallery(root, epoch, source_epoch, groups, options):
-    name = f"epoch_{epoch:04d}"
-    samples = {"fixed": options.fixed_samples, "train_source_epoch": source_epoch}
+def write_gallery(root, epoch, source_epoch, groups, options, *, overfit=False):
+    prefix = "step" if overfit else "epoch"
+    name = f"{prefix}_{epoch:04d}"
+    samples = {"fixed": options.fixed_samples}
+    if not overfit:
+        samples["train_source_epoch"] = source_epoch
     report = {
-        "epoch": epoch,
+        prefix: epoch,
         "error_multiplier": options.error_multiplier
         if options.show_error_maps
         else None,
@@ -240,7 +250,7 @@ def write_gallery(root, epoch, source_epoch, groups, options):
         metrics = [_stats(p, sr) for p, sr in items]
         samples[split] = [p.info for p, _ in items]
         report[split] = metrics
-        png = _sheet(split, epoch, items, metrics, options)
+        png = _sheet(split, epoch, items, metrics, options, overfit)
         if options.save_png:
             (root / split).mkdir(exist_ok=True)
             src = f"{split}/{name}.png"
@@ -248,7 +258,7 @@ def write_gallery(root, epoch, source_epoch, groups, options):
         else:
             src = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
         if options.save_html:
-            sections.append(_section(split, src, items, metrics, source_epoch))
+            sections.append(_section(split, src, items, metrics, source_epoch, overfit))
     if options.fixed_samples:
         if not (root / "samples.json").exists():
             _json(root / "samples.json", samples)
@@ -257,7 +267,16 @@ def write_gallery(root, epoch, source_epoch, groups, options):
         report["samples"] = samples
     _json(root / (name + ".json"), report)
     if options.save_html:
-        title = f"第 {epoch} 轮 · 轮末权重 · FP32"
+        title = (
+            f"第 {epoch} 步 · 过拟合测试 · FP32"
+            if overfit
+            else f"第 {epoch} 轮 · 轮末权重 · FP32"
+        )
+        scope = (
+            "仅使用固定训练样本，不代表验证性能。"
+            if overfit
+            else "选模使用验证集患者平均前景 NRMSE。"
+        )
         mode = "固定样本" if options.fixed_samples else "本轮重新抽样"
         errors = (
             f"两行绝对误差共用色阶，放大 {options.error_multiplier:g} 倍。"
@@ -266,10 +285,10 @@ def write_gallery(root, epoch, source_epoch, groups, options):
         )
         body = (
             f"<main><h1>{title} · {mode}</h1><p>每列图像共用输入与 HR 的灰度范围。{errors}"
-            "PSNR 使用归一化单层图像和单位动态范围，仅供观察。选模使用验证集患者平均前景 NRMSE。</p>"
+            f"PSNR 使用归一化单层图像和单位动态范围，仅供观察。{scope}</p>"
             '<input id="native" type="checkbox"><label for="native">按拼图原始像素显示</label>'
             + "".join(sections)
             + "</main>"
         )
         _write(root / (name + ".html"), _page(title, body))
-        _index(root)
+        _index(root, prefix)

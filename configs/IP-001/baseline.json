@@ -3,6 +3,7 @@
   "experiment": {
     "group": "IP-001",
     "name": "baseline",
+    "mode": "train",
     "description": "IXI T1 双轴 ×2，横纵双路径等权融合",
     "seed": 28,
     "output_root": "runs"
@@ -80,6 +81,12 @@
     "save_interval": null,
     "resume_from": null
   },
+  "overfit": {
+    "cases": 1,
+    "slices_per_case": 3,
+    "steps": 250,
+    "interval_steps": 25
+  },
   "debug": {
     "input_pairs": 0,
     "health": {
@@ -100,6 +107,11 @@
       "error_multiplier": 4.0,
       "save_png": true,
       "save_html": true
+    },
+    "model_probes": {
+      "enabled": false,
+      "interval_epochs": 5,
+      "samples": 6
     }
   }
 }

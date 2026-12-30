@@ -28,6 +28,7 @@ def predict(
     *,
     hard: bool = True,
     capture=None,
+    probe=None,
 ) -> Tensor:
     """LR only. Return an HR volume on CPU, in the input intensity units."""
     if low.ndim != 4 or low.size(1) != 1 or not torch.isfinite(low).all():
@@ -39,7 +40,14 @@ def predict(
     images = []
     for i, batch in enumerate((low / scale).split(batch_size)):
         base = op.lift(batch.to(device))
-        output = model(base, op, spacing, hard=hard).image if model is not None else base
+        if model is None:
+            output = base
+        else:
+            prediction = model(base, op, spacing, hard=hard)
+            if probe is not None:
+                probe(i * batch_size, base, prediction, scale)
+            output = prediction.image
+            del prediction
         images.append(output.cpu())
         if capture is not None:
             capture(i * batch_size, base, images[-1], scale)
@@ -56,14 +64,22 @@ def evaluate(
     *,
     hard: bool = True,
     preview=None,
+    probes=None,
 ) -> dict:
+    if probes is not None and (
+        model is None or not hard or op.family == "M" or any(c.split != "val" for c in cases)
+    ):
+        raise ValueError("Model probes require standard validation with a model")
     rows = []
     for index, case in enumerate(cases, 1):
         start = perf_counter()
         volume = load_volume(case, central)
         low = volume.observe(op)
         capture = partial(preview.capture, index, volume, op) if preview is not None else None
-        output = predict(model, low, op, volume.spacing, batch_size, hard=hard, capture=capture)
+        probe = partial(probes.capture, index, volume, op) if probes is not None else None
+        output = predict(
+            model, low, op, volume.spacing, batch_size, hard=hard, capture=capture, probe=probe
+        )
         elapsed = perf_counter() - start  # CPU transfer above synchronizes the device.
         scale = intensity(low)
         metrics = score(

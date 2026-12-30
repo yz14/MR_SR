@@ -49,13 +49,21 @@ def _execute(loaded: LoadedConfig, *, check: bool) -> Path | None:
     torch.set_num_threads(cfg.runtime.threads)
     check_device(cfg.runtime.device)
     cases = resolve_cases(cfg)
+    overfit = cfg.experiment.mode == "overfit"
+    if overfit:
+        from ..diagnostics.overfit import run_overfit
     if check:
-        check_training(cfg, cases)
+        if overfit:
+            run_overfit(cfg, cases, output=None)
+        else:
+            check_training(cfg, cases)
         return None
 
     run = allocate(cfg)
     print(f"Run directory: {run}", flush=True)
     state = {"status": "running", "started_at": datetime.now(timezone.utc).isoformat()}
+    if overfit:
+        state["mode"] = "overfit"
     write_report(run / "status.json", state)
     metrics = {}
     with (
@@ -64,6 +72,10 @@ def _execute(loaded: LoadedConfig, *, check: bool) -> Path | None:
     ):
         try:
             snapshot(run, loaded, cases)
+            if overfit:
+                metrics = run_overfit(cfg, cases, run)
+                state["status"] = "completed"
+                return run
             init = (
                 Path(cfg.model.init_checkpoint) if cfg.model.init_checkpoint else None
             )
@@ -96,11 +108,12 @@ def _execute(loaded: LoadedConfig, *, check: bool) -> Path | None:
         finally:
             state["finished_at"] = datetime.now(timezone.utc).isoformat()
             write_report(run / "status.json", {**state, **metrics})
-            try:
-                index_run(run, cfg, state["status"], metrics)
-            except (OSError, ValueError) as exc:
-                # A locked spreadsheet must not hide a training exception.
-                if state["status"] == "completed":
-                    raise
-                print(f"Could not update experiments.csv: {exc}", file=sys.stderr)
+            if not overfit:
+                try:
+                    index_run(run, cfg, state["status"], metrics)
+                except (OSError, ValueError) as exc:
+                    # A locked spreadsheet must not hide a training exception.
+                    if state["status"] == "completed":
+                        raise
+                    print(f"Could not update experiments.csv: {exc}", file=sys.stderr)
     return run

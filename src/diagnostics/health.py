@@ -125,7 +125,7 @@ class HealthMonitor:
             values = dict(zip(terms, torch.stack(list(terms.values())).tolist()))
             self.losses.add(task, values, len(ref))
             self.batch.add(task, values, len(ref))
-        self.values.append(loss.detach())
+        self.values.append((loss.detach(), len(ref)))
         if self.sample:
             pred = prediction.detach().float()
             self.outputs.append(
@@ -250,7 +250,8 @@ class HealthMonitor:
             epoch=self.epoch,
             step=self.step,
             lr=optimizer.param_groups[0]["lr"],
-            loss_total=float(torch.stack(self.values).mean()),
+            loss_total=float(torch.stack([v * n for v, n in self.values]).sum())
+            / sum(n for _, n in self.values),
             **self.grad,
             clipped=clipped,
             amp_skipped=skipped,
@@ -269,7 +270,9 @@ class HealthMonitor:
         )
         if self.outputs:
             stats = torch.stack(self.outputs)
-            _, _, std, mse, baseline, sr = stats.mean(0).tolist()
+            sizes = stats.new_tensor([n for _, n in self.values])
+            means = (stats * sizes[:, None]).sum(0) / sizes.sum()
+            _, _, std, mse, baseline, sr = means.tolist()
             output.update(
                 prediction_min=float(stats[:, 0].min()),
                 prediction_max=float(stats[:, 1].max()),
