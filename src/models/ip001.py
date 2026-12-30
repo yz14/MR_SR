@@ -26,12 +26,12 @@ class Gate(nn.Module):
 
 
 class Relay(nn.Module):
-    def __init__(self, width: int, depth: int, fusion: str = "mean"):
+    def __init__(self, width: int, depth: int, fusion: str = "mean", **backbone):
         super().__init__()
         if fusion not in ("mean", "adaptive", "xy", "yx"):
             raise ValueError(f"Unknown relay fusion: {fusion}")
         self.fusion = fusion
-        self.shared = Restorer(width, depth)
+        self.shared = Restorer(width, depth, **backbone)
         self.gate = Gate(min(width, 16)) if fusion == "adaptive" else None
 
     def forward(

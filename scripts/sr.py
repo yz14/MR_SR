@@ -157,12 +157,16 @@ def main(argv=None) -> None:
         model, details = restore(args.checkpoint, args.device)
     trained = details.get("sampling", asdict(Sampling()))
     sx, sy = args.scale or (trained["sx"], trained["sy"])
-    op = Sampling(args.family or trained["family"], sx, sy, args.phase)
+    family = args.family or trained["family"]
+    cutoff = trained.get("cutoff", 1.0) if family == "F" else 1.0
+    op = Sampling(family, sx, sy, args.phase, cutoff)
     if action == "train":
         if args.noise_max is None:
             args.noise_max = 0.01 if args.datasets else 0.0
         args.train_scales = tuple(args.train_scales)
-        config = TrainConfig(**{f.name: getattr(args, f.name) for f in fields(TrainConfig)})
+        config = TrainConfig(
+            **{f.name: vars(args)[f.name] for f in fields(TrainConfig) if f.name in vars(args)}
+        )
         spec = dict(name=args.model, width=args.width, depth=args.depth)
         fit(cases, op, spec, config, args.out, args.device, args.init)
         return
@@ -171,7 +175,7 @@ def main(argv=None) -> None:
         return
 
     report = {
-        "sampling": asdict(op),
+        "sampling": op.spec(),
         "origin_xy": op.origin,
         "checkpoint": details,
         "action": action,

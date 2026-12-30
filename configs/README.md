@@ -16,7 +16,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | 命令 | 行为 |
 |---|---|
 | `--show` | 输出完整有效 JSON，不读取数据或初始化设备 |
-| `--check` | 检查设备、数据源、分组、模型和初始化权重，读取每个训练及验证序列的中央一层，检查整图与训练窗口对所有候选倍率的兼容性。用小型合成张量执行前向和反向。无参数更新，不创建运行目录 |
+| `--check` | 检查设备、分组、网络、优化器、调度器和初始化或续训权重。每个训练及验证序列读取中央一层，核对网格、倍率和截止比例范围端点。用所选精度执行小型合成数据的前向与反向，不更新参数或创建运行目录 |
 | 仅指定 `--config` | 训练并逐轮验证，自动保存快照和汇总。省去额外的逐例预检，实际训练仍执行原有校验 |
 
 预检不估计完整训练的显存占用，也无法发现只出现在其他切片上的数据问题。小模型测试只验证程序能跑通。正式实验请根据数据量、硬件和比较方案设定训练预算。
@@ -29,6 +29,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | [IP-001/no_auxiliary.json](IP-001/no_auxiliary.json) | 沿用基准设置，关闭分量辅助损失 |
 | [IP-001/no_noise.json](IP-001/no_noise.json) | 沿用基准设置，关闭 LR 训练噪声 |
 | [IP-001/scale4.json](IP-001/scale4.json) | 固定双轴 ×4 |
+| [IP-001/adamw_cosine.json](IP-001/adamw_cosine.json) | 多参数用法示例。5 × 5 主干卷积、随机截频、概率加噪、梯度裁剪、AdamW 和 10 轮余弦退火，每 5 轮留档。多项同时变化，不适合单因素对照 |
 | [baselines/direct.json](baselines/direct.json) | 跨目录继承 IP-001 的数据和训练预算，换用 Direct 模型，仅监督最终图像 |
 | [smoke/ip001.json](smoke/ip001.json) | 每例仅取中央 1 层，训练块 16 × 16，宽度 4、深度 1 |
 
@@ -51,24 +52,53 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 ### 继承与路径
 
 - `--config` 相对于当前工作目录。`extends` 相对于当前 JSON 所在目录，父配置必须可以独立使用，禁止多层继承。对象按字段递归合并，列表整个替换，显式的 `0`、`false`、`null` 覆盖原值。合并后应用默认值。
-- 数据目录、清单、初始化权重、输出目录的相对路径均基于仓库根目录。也可写绝对路径。Windows 的 JSON 路径可用正斜杠，如 `D:/datasets`。编辑器读取本地 [JSON Schema](experiment.schema.json)，程序自行严格校验，无需联网。
+- 更换 `scheduler.name` 时替换整个调度器对象，避免混入原调度器专有字段。使用同一调度器时可只覆盖其中一个参数。
+- 数据目录、清单、初始化权重、续训快照、输出目录的相对路径均基于仓库根目录。也可写绝对路径。Windows 的 JSON 路径可用正斜杠，如 `D:/datasets`。编辑器读取本地 [JSON Schema](experiment.schema.json)，程序自行严格校验，无需联网。
 - 可调参数以 [完整示例](IP-001/baseline.json) 为准。重复键、未知键、无效模型、错误类型、非有限数或不兼容的设置都会报错。建议改过数据集、随机倍率、网络或初始化权重后执行一次 `--check`。
 
 ## 参数速查
 
 | 分组 | 调整方法 |
 |---|---|
-| `experiment` | `group` 和 `name` 是目录名，必填。`seed` 默认 28，沿用训练代码的 PyTorch 种子和独立采样生成器。`description` 记录目的，`output_root` 默认 `runs` |
-| `runtime` | `device` 可设 `cpu` 或 `cuda:0` 等，`threads` 控制 PyTorch CPU 线程数 |
+| `experiment` | `group` 和 `name` 是目录名，必填。`seed` 默认 28，控制 PyTorch、独立采样生成器、Python 和 NumPy 的随机状态。`description` 记录目的，`output_root` 默认 `runs` |
+| `runtime` | `device` 可设 `cpu` 或 `cuda:0` 等，`threads` 控制 PyTorch CPU 线程数。默认 FP32，`mixed_precision` 和 `deterministic` 均关闭 |
 | `data` | 在 `datasets_root` 下按 `datasets` 的顺序合并已规整的数据集，如 `["IXI", "M4Raw"]`。混合模态时注意将 `modality` 设为 `null` 或所需序列。旧版 CSV 入口设置 `datasets: []`、`manifest` 和 `root`。`central_slices: null` 使用全部切片 |
 | `preprocessing` | `patch_size: null` 训练整图，否则先整图退化和升网格，再同窗裁块。块边长需与每个训练倍率对齐。验证始终使用原生整图 |
 | `degradation` | `family` 选 F 或 B，`scale` 顺序为 [横向, 纵向]。验证固定使用该倍率。训练可用 `random_scales: [2, 4]` 每例随机选一个等向倍率，或用 `swap_axes: true` 随机交换非等向倍率。两项互斥 |
-| `augmentation` | `noise_max` 是每张干净 LR 峰值的比例上限，逐切片随机采样噪声标准差。0 关闭。省略或填 null 时规整数据集默认为 0.01，旧 CSV 默认为 0。验证关闭噪声 |
-| `model` | `name` 来自 [模型注册表](../src/models/__init__.py)。`params.width` 为特征通道数，`params.depth` 为残差块数。仅 `adaptive` 可用 `init_checkpoint` 从匹配的等权 IP-001 权重初始化主干 |
-| `training` | `epochs` 为总轮数，`batch_size` 为同一序列每批切片数。`tasks` 选 `["x", "y", "xy"]` 等权训练或 `["xy"]` 只训练双轴 |
-| `optimizer` 和 `loss` | `lr` 为 Adam 学习率，`auxiliary` 为可用分量 L1 均值的权重，0 关闭。主损失沿用重建 L1 |
+| `augmentation` | `noise_probability` 是每个任务、每张 LR 切片独立加噪的概率。默认 1，设 0 关闭。强度由 `noise_min`、`noise_max` 控制 |
+| `model` | `name` 来自 [模型注册表](../src/models/__init__.py)。`params` 中 `width` 是通道数，`depth` 是残差块数，`kernel_size` 控制 Restorer 首尾及块内卷积的奇数核边长，步长 1、对称填充。`residual_scale` 只缩放块内残差分支。门控头保持原结构 |
+| `training` | `epochs` 为总轮数，`batch_size` 为同一序列每批切片数。`tasks` 选 `["x", "y", "xy"]` 等权训练或 `["xy"]` 只训练双轴。`gradient_clip` 默认 null，正数表示全局梯度 L2 范数上限 |
+| `loss` | 主损失沿用重建 L1，`auxiliary` 为可用分量 L1 均值的权重，0 关闭。真实复数 K 空间的序列仅使用重建损失 |
+| `optimizer`、`scheduler` | 默认 Adam、初始学习率 0.0001、固定学习率。调度器在每轮验证后更新 |
+| `checkpoint` | 默认导出最佳权重并保留最近一轮完整状态。可指定留档间隔与续训来源 |
 
-有真实复数 K 空间的序列使用 F 配置，读取器自动截取中央复数频谱并合成 RSS，这些序列只使用重建损失。M 属于压力测试，仍使用原评测入口。当前 F 截止频率由网格和倍率确定。流程沿用原生图像尺寸、现有缓存策略、固定优化器及逐轮验证。独立截止频率、图像重采样、加噪概率、学习率调度和断点续训未接入。
+### 截止频率和加噪
+
+**频率按倍率对应的截止边界指定比例。** 仅 F 支持。设某个降采样轴原长为 L，倍率为 r，`frequency_cutoff` 为 c，取值范围 (0, 1]。`"auto"` 对应 1，保持原算法。图像域模拟保留 `|k| < c × L / (2 × r)`，未降采样的轴不截频。
+
+| 原长和倍率 | 配置 | 该轴保留的频率索引 | LR 轴长 |
+|---|---|---|---|
+| 256，×2 | `"auto"` | −63 到 +63 | 128 |
+| 256，×2 | `0.75` | −47 到 +47 | 128 |
+| 256，×4 | `"auto"` | −31 到 +31 | 64 |
+
+- `random_cutoff: null` 始终使用固定值。设为 `[0.8, 1.0]` 时，训练每例在区间内均匀抽一次，覆盖固定值。该例的 x、y、xy 任务共用同一比例。升网格、网络投影和辅助监督都在各自网格按同一比例计算边界。验证与加载权重评测均使用固定值。
+- 真实复数 K 空间默认沿用原来的中央矩形裁取。比例小于 1 时，先在裁出的复数矩阵上将通带外置零，再逐线圈逆变换并合成 RSS。矩阵尺寸与视野不变。B 只允许默认截频设置。M 仍走原压力测试入口。
+- 高斯噪声标准差为干净 LR 切片最大绝对值乘以从 `[noise_min, noise_max]` 均匀抽取的系数。两端相同可固定强度。下限默认 0，上限省略或为 null 时，规整数据集取 0.01，旧 CSV 取 0。使用加噪后的整例 LR 计算该任务的归一化尺度。验证和评测关闭训练噪声。
+
+### 优化器、学习率和精度
+
+三个优化器共用 `lr`、`weight_decay`。Adam 和 AdamW 使用 `betas`、`eps`。SGD 使用 `momentum` 和 `nesterov`，开启 Nesterov 时动量须大于 0。完整配置列出了两组字段，未启用的参数保留默认值即可。AdamW 如需权重衰减，应显式设置非零值。
+
+| 可直接替换的 `scheduler` 对象 | 生效方式 |
+|---|---|
+| `{"name": "none"}` | 固定学习率 |
+| `{"name": "StepLR", "step_size": 5, "gamma": 0.5}` | 每完成 5 轮，下一轮学习率减半 |
+| `{"name": "CosineAnnealingLR", "t_max": 10, "eta_min": 1e-6}` | 第 10 次调度后达到最低值。超过该周期继续运行时学习率会回升，续训保持原周期 |
+| `{"name": "ReduceLROnPlateau", "factor": 0.5, "patience": 2, "min_lr": 1e-6}` | 监测验证患者平均前景 NRMSE，连续 3 轮没有足够改善后减半，最低 1e-6 |
+
+- `mixed_precision: true` 在 CUDA 上选 FP16 并启用动态损失缩放，在 CPU 上选 BF16。也可显式指定 `"bf16"` 或 `"fp16"`，FP16 要求 CUDA。仅训练前向和损失启用自动混合精度，低精度张量做 FFT 前转换到 FP32。每批在所有任务梯度累积完毕后，按需反缩放、裁剪，再更新一次。验证沿用 FP32。
+- `deterministic: true` 在本次运行内要求 PyTorch 采用确定性算法，遇到不支持的算子会报错。相同种子无法保证不同设备和软件版本间逐位一致。
 
 ## 保存与重跑
 
@@ -79,14 +109,39 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | `config.json`、可选的 `config_base.json` | 启动时的原始 JSON 和父配置副本 |
 | `config_resolved.json` | 独立可运行的完整配置，含默认值与绝对路径 |
 | `environment.json`、`splits.json` | 环境、Git 版本与源码摘要、数据清单摘要、训练和验证患者及序列数。摘要用于检查版本差异，不备份影像本身 |
-| `training.log`、`training.json`、`metrics.csv` | 控制台训练记录、原生逐轮报告、成功结束后导出的逐轮损失和验证指标 |
-| `best.pt`、`validation.json` | 验证患者平均前景 NRMSE 最低的模型及对应报告 |
+| `training.log`、`training.json`、`metrics.csv` | 本次控制台记录、逐轮报告、成功结束后导出的逐轮损失和验证指标。每行 `lr` 是该轮更新实际使用的学习率 |
+| `best.pt`、`validation.json` | 验证患者平均前景 NRMSE 最低的模型及对应报告。关闭 `save_best` 只停用权重导出，保留报告 |
+| `last.pt` | `save_last: true` 时在每轮验证和调度完成后原子替换，用于恢复训练 |
+| `epoch_0005.pt` 等 | `save_interval: 5` 时每 5 轮另存完整状态。默认 null 关闭定期留档 |
 | `status.json` | 启动和结束时间、状态、最佳轮次或错误类型。强制结束进程时可能保留 running 状态 |
 
-`output_root/experiments.csv` 每次运行结束后追加一行。先按 `status=completed` 筛选，核对数据划分、切片范围和验证退化，再比较 `val_fg_nrmse`、`val_psnr_db` 和 `val_ssim`。三项均来自同一个最佳验证轮次，测试集不参与选模。Windows 上请避免让其他软件独占该表。
+`output_root/experiments.csv` 每次运行结束后追加一行。首次遇到第一阶段的标准表头时，保留旧行，新增列留空。先按 `status=completed` 筛选，核对数据划分、切片范围和验证退化，再比较 `val_fg_nrmse`、`val_psnr_db` 和 `val_ssim`。三项均来自同一个最佳验证轮次，测试集不参与选模。Windows 上请避免让其他软件独占该表。
 
-要用同一配置重新训练，可将上次运行的 `config_resolved.json` 传给 `--config`。这会新建运行目录并从头启动，仍需要原数据和指定的初始化权重。迁移机器后请核对绝对路径。独立测试、推理、配对比较仍使用 [原命令行](../README.md) 和 `best.pt`。
+### 从完整轮次继续
+
+假设基准实验已完成 3 轮，计划训练到第 10 轮。在 `configs/IP-001/resume.json` 写入以下配置，将两处 `<运行目录名>` 换成同一个实际目录名。使用上次的完整配置作为父文件，也适用于原先用 `extends` 启动的实验。
+
+```json
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "../../runs/IP-001/baseline/<运行目录名>/config_resolved.json",
+  "experiment": { "name": "continued" },
+  "model": { "init_checkpoint": null },
+  "training": { "epochs": 10 },
+  "checkpoint": { "resume_from": "runs/IP-001/baseline/<运行目录名>/last.pt" }
+}
+```
+
+```powershell
+python main.py --config configs/IP-001/resume.json --check
+python main.py --config configs/IP-001/resume.json
+```
+
+- 新目录保留前 3 轮的历史和最佳结果，从第 4 轮开始。中途未完成的一轮会重新执行。总轮数须大于已完成轮数。上一个实验目录保持原样。
+- `last.pt` 和定期快照都包含当前权重、最佳权重与报告、优化器、调度器、FP16 缩放状态、随机状态和训练历史。多个定期快照会增加磁盘占用。只需要推理权重时可将 `save_last` 设为 false、`save_interval` 设为 null。
+- 续训核对网络、采样、训练与优化参数、设备、线程以及有序训练和验证数据。数据检查使用患者与序列信息、源文件路径、大小和修改时间的摘要，不逐字节比较影像。保持原数据、代码和运行环境不变。改动学习率或网络结构请另开实验。
+- 重新从头训练可使用完整配置并将 `resume_from` 清空。仅 `adaptive` 支持以 `model.init_checkpoint` 从匹配的等权 IP-001 `best.pt` 初始化主干，与续训互斥。独立测试、推理、配对比较仍使用 [原命令行](../README.md) 和 `best.pt`。第一阶段的推理权重不含续训状态。
 
 ## 新增模型
 
-复用宽度与深度的模型在 `src/models/__init__.py` 的 `MODELS` 注册后即可由配置选择。需要其他参数时同步扩展 `src/config/settings.py` 中的模型参数类型与 `Model.spec()`，确保 `build_model` 和 `restore` 可由同一份参数重建网络。配置定义或注册表变动后，从根目录运行 `python -m src.config.schema` 更新编辑器提示，再执行 `python -m pytest -q tests`。
+复用 Restorer 的模型在 `src/models/__init__.py` 的 `MODELS` 注册后即可由配置选择，构造器需接收宽度、深度和主干关键字参数。需要其他参数时同步扩展 `src/config/settings.py` 中的模型参数类型与 `Model.spec()`，确保 `build_model` 和 `restore` 可由同一份参数重建网络。优化、精度和续训逻辑分别由 `src/optimization.py`、`src/checkpoints.py` 统一处理。配置定义或注册表变动后，从根目录运行 `python -m src.config.schema` 更新编辑器提示，再执行 `python -m pytest -q tests`。

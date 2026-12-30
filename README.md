@@ -11,7 +11,7 @@ python main.py --config configs/IP-001/baseline.json --check
 python main.py --config configs/smoke/ip001.json
 ```
 
-每次运行创建独立目录，验证结果汇总到 `runs/experiments.csv`。用 `--show` 查看继承、默认值和路径解析后的实际参数。现有 `scripts.sr train --out` 仍按指定目录写出文件。
+每次运行创建独立目录，验证结果汇总到 `runs/experiments.csv`。用 `--show` 查看继承、默认值和路径解析后的实际参数。见 [AdamW、余弦退火与在线退化示例](configs/IP-001/adamw_cosine.json) 和 [续训步骤](configs/README.md#从完整轮次继续)。现有 `scripts.sr train --out` 仍按指定目录写出文件。
 
 ## 在本机验证
 
@@ -76,7 +76,7 @@ $run = 'runs/ixi-F'
 | `adaptive` | 根据有符号分歧、绝对分歧与局部梯度学习权重。融合头初始化为等权 |
 | `haar`、`progressive` | 单层正交 Haar 系数残差和不分方向的四步残差细化。均为本地轻量对照，Haar 要求偶数边长 |
 
-各模型共用同一划分、采样和批次顺序。默认每批对同一组切片生成横、纵、双轴三个任务，依次累积梯度后更新一次，`--dual-only` 可关掉单轴增强。模型只接收底图、采样条件和目标像素间距。训练使用最终图 L1 加可用分量 L1 的平均值乘 `--auxiliary`（默认 0.1，可设 0）。使用 Adam，默认学习率 0.0001。运行配置、每轮日志、按验证患者平均前景 NRMSE 选出的权重和对应报告分别在 `training.json`、`best.pt`、`validation.json` 中。检查点用于推理或融合初始化，不含优化器状态。
+各模型共用同一划分、采样和批次顺序。默认每批对同一组切片生成横、纵、双轴三个任务，依次累积梯度后更新一次，`--dual-only` 可关掉单轴增强。模型只接收底图、采样条件和目标像素间距。训练使用最终图 L1 加可用分量 L1 的平均值乘 `--auxiliary`（默认 0.1，可设 0）。默认使用 Adam，固定学习率 0.0001。`training.json` 保存逐轮记录，按验证患者平均前景 NRMSE 选出的权重和对应报告分别在 `best.pt` 和 `validation.json` 中。`best.pt` 用于推理或融合初始化。JSON 入口默认另存包含优化器和随机状态的 `last.pt`，可从完整轮次续训。
 
 ## 冻结评测与推理
 

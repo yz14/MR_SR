@@ -9,10 +9,12 @@ from time import perf_counter
 import torch
 from torch import nn
 
+from .checkpoints import CheckpointPolicy, TrainingState
 from .data.volumes import Case, select
 from .evaluation import evaluate, patient_key
 from .models import build_model
 from .operators import Sampling
+from .optimization import Optimization
 from .training import TrainConfig, initialize_adaptive, train_epoch
 
 
@@ -75,7 +77,7 @@ def prepare_training(
     details = {
         "model": model_spec,
         "train": asdict(config),
-        "sampling": asdict(op),
+        "sampling": op.spec(),
         "modalities": sorted({case.modality for case in train}),
         "datasets": sorted({case.dataset for case in cases if case.dataset}),
         "train_patients": cohort(train),
@@ -84,10 +86,23 @@ def prepare_training(
         "torch": str(torch.__version__),
         "device": device,
     }
+    # Keep the historical details schema when the new options are at defaults.
+    defaults = TrainConfig()
+    for key in ("noise_min", "noise_probability", "random_cutoff"):
+        if getattr(config, key) == getattr(defaults, key):
+            details["train"].pop(key)
     if init is not None:
         previous, parent = restore(init, device)
         for key in ("train_patients", "val_patients", "sampling", "modalities"):
             if parent[key] != details[key]:
+                raise ValueError(f"Incompatible warm-start {key}")
+        for key, default in (
+            ("kernel_size", 3),
+            ("residual_scale", 0.1),
+            ("width", 32),
+            ("depth", 4),
+        ):
+            if parent["model"].get(key, default) != model_spec.get(key, default):
                 raise ValueError(f"Incompatible warm-start {key}")
         initialize_adaptive(model, previous)
         details["parent"] = parent
@@ -102,24 +117,46 @@ def fit(
     output: Path,
     device: str,
     init: Path | None = None,
+    options: Optimization | None = None,
+    checkpoint: CheckpointPolicy = CheckpointPolicy(),
 ) -> dict:
+    if init is not None and checkpoint.resume_from:
+        raise ValueError("Cannot both initialize and resume")
     train, val, model, rng, details = prepare_training(cases, op, model_spec, config, device, init)
-    optimizer = torch.optim.Adam(model.parameters(), lr=config.lr)
+    state = TrainingState.create(
+        model, rng, details, options or Optimization(), checkpoint, train, val
+    )
     output.mkdir(parents=True, exist_ok=True)
-    best, history = math.inf, []
+    history = state.history
+    if state.best_report is not None:
+        if checkpoint.save_best:
+            state.export_best(output)
+        write_report(output / "validation.json", state.best_report)
+        write_report(output / "training.json", {"details": details, "epochs": history})
+        print(f"Resuming from epoch {len(history)}", flush=True)
+    elapsed = history[-1]["seconds"] if history else 0
     start = perf_counter()
-    for epoch in range(1, config.epochs + 1):
-        stats = train_epoch(model, optimizer, train, op, config, rng)
+    for epoch in range(len(history) + 1, config.epochs + 1):
+        lr = state.optimizer.param_groups[0]["lr"]
+        stats = train_epoch(model, state.optimizer, train, op, config, rng, state.update)
+        if options is not None:
+            stats["lr"] = lr
         dev = evaluate(model, val, op, config.batch_size, config.central)
-        history.append(dict(epoch=epoch, **stats, val=dev["mean"], seconds=perf_counter() - start))
+        history.append(
+            dict(epoch=epoch, **stats, val=dev["mean"], seconds=elapsed + perf_counter() - start)
+        )
         print(
             f"epoch={epoch} loss={stats['loss']:.6f} val_fg_nrmse={dev['mean']['fg_nrmse']:.6f}",
             flush=True,
         )
-        if dev["mean"]["fg_nrmse"] < best:
-            best = dev["mean"]["fg_nrmse"]
-            details["best_epoch"] = epoch
-            torch.save({"details": details, "state_dict": model.state_dict()}, output / "best.pt")
+        if (
+            state.best_report is None
+            or dev["mean"]["fg_nrmse"] < state.best_report["mean"]["fg_nrmse"]
+        ):
+            state.record_best(epoch, dev)
+            if checkpoint.save_best:
+                state.export_best(output)
             write_report(output / "validation.json", dev)
         write_report(output / "training.json", {"details": details, "epochs": history})
+        state.finish_epoch(epoch, output, checkpoint)
     return details

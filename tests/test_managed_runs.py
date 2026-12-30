@@ -14,7 +14,6 @@ from scripts.sr import main as legacy_main
 from src.config import load_config
 from src.config.schema import editor_schema
 from src.config.settings import PROJECT
-from src.data.splits import CSV_FIELDS
 from src.experiment import restore
 from src.management import runner
 from src.management.records import allocate, epoch_report
@@ -36,38 +35,20 @@ def rows(path):
         return list(csv.DictReader(stream))
 
 
-@pytest.fixture()
-def base(tmp_path):
-    manifest = tmp_path / "cases.csv"
-    with manifest.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(CSV_FIELDS)
-        for i, split in enumerate(("train", "val", "test")):
-            file = f"{i}.npy"
-            writer.writerow(["demo", split, f"patient-{i}", "T1", "lab", "npy", file])
-            # If training or --check touches the holdout, this test must fail.
-            if split != "test":
-                np.save(
-                    tmp_path / file,
-                    np.random.default_rng(i).random((2, 16, 24)).astype("f4"),
-                )
-    return {
-        "experiment": {
-            "group": "IP-001",
-            "name": "demo",
-            "output_root": str(tmp_path / "runs"),
-        },
-        "data": {"manifest": str(manifest), "root": str(tmp_path), "modality": "T1"},
-        "model": {"name": "ip001", "params": {"width": 4, "depth": 1}},
-    }
-
-
 def test_shipped_examples_and_schema():
     root = PROJECT / "configs"
     schema = read(root / "experiment.schema.json")
     assert schema["$defs"]["Model"]["properties"]["name"]["enum"] == sorted(MODELS)
-    assert schema["properties"].keys() == editor_schema()["properties"].keys()
+    assert schema == editor_schema()
+    combo = load_config(root / "IP-001/adamw_cosine.json").settings
+    assert combo.optimization().scheduler["T_max"] == combo.training.epochs == 10
+    assert combo.optimization().optimizer["name"] == "AdamW"
     base = load_config(root / "IP-001/baseline.json").settings
+    raw = read(root / "IP-001/baseline.json")
+    for key, values in base.model_dump().items():
+        assert raw[key].keys() == values.keys()
+    assert base.runtime.precision() == "fp32" and not base.runtime.deterministic
+    assert base.optimization().scheduler == {"name": "none"}
     assert base.train_config() == TrainConfig(patch=64, noise_max=0.01)
     assert base.model.spec() == {"name": "ip001", "width": 32, "depth": 4}
     assert (
@@ -161,6 +142,29 @@ def test_merge_paths_snapshot_and_defaults(base, tmp_path, monkeypatch):
         ("augmentation", {"noise_max": -1}, "noise_max"),
         ("augmentation", {"probability": 0.5}, "probability"),
         ("preprocessing", {"patch_size": 3}, "align"),
+        ("augmentation", {"noise_probability": 1.01}, "noise_probability"),
+        ("augmentation", {"noise_min": 0.02, "noise_max": 0.01}, "noise_min"),
+        ("degradation", {"random_cutoff": [0.8, 0.6]}, "ordered"),
+        ("degradation", {"random_cutoff": [0.8]}, "random_cutoff"),
+        ("degradation", {"family": "B", "frequency_cutoff": 0.8}, "require family F"),
+        ("degradation", {"family": "B", "random_cutoff": [0.7, 1]}, "require family F"),
+        ("model", {"params": {"kernel_size": 4}}, "odd"),
+        ("model", {"params": {"residual_scale": -0.1}}, "residual_scale"),
+        ("training", {"gradient_clip": 0}, "gradient_clip"),
+        ("runtime", {"mixed_precision": "fp16"}, "CUDA"),
+        ("optimizer", {"betas": [1, 0.9]}, "betas"),
+        ("optimizer", {"momentum": 0.5}, "SGD"),
+        ("optimizer", {"name": "SGD", "nesterov": True}, "momentum"),
+        ("optimizer", {"name": "SGD", "eps": 0.1}, "eps"),
+        ("scheduler", {"name": "StepLR"}, "step_size"),
+        ("scheduler", {"name": "none", "gamma": 0.1}, "gamma"),
+        (
+            "scheduler",
+            {"name": "CosineAnnealingLR", "t_max": 2, "eta_min": 0.1},
+            "eta_min",
+        ),
+        ("scheduler", {"name": "ReduceLROnPlateau", "min_lr": 0.1}, "min_lr"),
+        ("checkpoint", {"save_interval": 0}, "save_interval"),
     ],
 )
 def test_strict_config(base, tmp_path, section, updates, error):
@@ -204,6 +208,7 @@ def test_show_and_check_without_runs(tmp_path, base, capsys):
 @pytest.mark.parametrize("model", sorted(MODELS))
 def test_all_registered_models_use_same_entry(model, tmp_path, base):
     base["model"]["name"] = model
+    base["model"]["params"].update(kernel_size=5, residual_scale=0.2)
     base["training"] = {"tasks": ["xy"]}
     base["degradation"] = {"scale": [2, 4], "swap_axes": True}
     loaded = load_config(write(tmp_path / "model.json", base))
@@ -298,7 +303,9 @@ def test_same_weights_as_legacy_and_replay(tmp_path, base, family):
     assert replay != first and replay.parent == first.parent
     expected = read(legacy / "training.json")
     original, details = restore(legacy / "best.pt", "cpu")
+    assert not (legacy / "last.pt").exists()
     for folder in (first, replay):
+        assert (folder / "last.pt").exists()
         model, actual = restore(folder / "best.pt", "cpu")
         assert actual == details
         for key, tensor in original.state_dict().items():

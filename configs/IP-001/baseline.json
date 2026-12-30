@@ -9,7 +9,9 @@
   },
   "runtime": {
     "device": "cpu",
-    "threads": 1
+    "threads": 1,
+    "mixed_precision": false,
+    "deterministic": false
   },
   "data": {
     "datasets_root": "datasets",
@@ -26,28 +28,50 @@
     "family": "F",
     "scale": [2, 2],
     "random_scales": [],
-    "swap_axes": false
+    "swap_axes": false,
+    "frequency_cutoff": "auto",
+    "random_cutoff": null
   },
   "augmentation": {
+    "noise_probability": 1.0,
+    "noise_min": 0.0,
     "noise_max": 0.01
   },
   "model": {
     "name": "ip001",
     "params": {
       "width": 32,
-      "depth": 4
+      "depth": 4,
+      "kernel_size": 3,
+      "residual_scale": 0.1
     },
     "init_checkpoint": null
   },
   "training": {
     "epochs": 1,
     "batch_size": 1,
-    "tasks": ["x", "y", "xy"]
+    "tasks": ["x", "y", "xy"],
+    "gradient_clip": null
   },
   "optimizer": {
-    "lr": 0.0001
+    "name": "Adam",
+    "lr": 0.0001,
+    "weight_decay": 0.0,
+    "betas": [0.9, 0.999],
+    "eps": 1e-8,
+    "momentum": 0.0,
+    "nesterov": false
+  },
+  "scheduler": {
+    "name": "none"
   },
   "loss": {
     "auxiliary": 0.1
+  },
+  "checkpoint": {
+    "save_best": true,
+    "save_last": true,
+    "save_interval": null,
+    "resume_from": null
   }
 }

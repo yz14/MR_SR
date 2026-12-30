@@ -1,5 +1,6 @@
 """Model contract and backbone shared by relay and direct predictors."""
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -47,22 +48,39 @@ def transpose(features: Tensor) -> Tensor:
 
 
 class ResidualBlock(nn.Module):
-    def __init__(self, width: int):
+    def __init__(self, width: int, kernel_size: int = 3, residual_scale: float = 0.1):
         super().__init__()
+        self.residual_scale = residual_scale
+        padding = kernel_size // 2
         self.body = nn.Sequential(
-            nn.Conv2d(width, width, 3, padding=1), nn.ReLU(), nn.Conv2d(width, width, 3, padding=1)
+            nn.Conv2d(width, width, kernel_size, padding=padding),
+            nn.ReLU(),
+            nn.Conv2d(width, width, kernel_size, padding=padding),
         )
 
     def forward(self, x: Tensor) -> Tensor:
-        return x + 0.1 * self.body(x)
+        return x + self.residual_scale * self.body(x)
 
 
 class Restorer(nn.Sequential):
-    def __init__(self, width: int, depth: int, inputs: int = 5, outputs: int = 1):
+    def __init__(
+        self,
+        width: int,
+        depth: int,
+        inputs: int = 5,
+        outputs: int = 1,
+        *,
+        kernel_size: int = 3,
+        residual_scale: float = 0.1,
+    ):
         if min(width, depth) < 1:
             raise ValueError("width and depth must be positive")
+        if kernel_size < 1 or kernel_size % 2 == 0 or not 0 <= residual_scale < math.inf:
+            raise ValueError(
+                "Expected positive odd kernel_size and finite nonnegative residual_scale"
+            )
         super().__init__(
-            nn.Conv2d(inputs, width, 3, padding=1),
-            *(ResidualBlock(width) for _ in range(depth)),
-            nn.Conv2d(width, outputs, 3, padding=1),
+            nn.Conv2d(inputs, width, kernel_size, padding=kernel_size // 2),
+            *(ResidualBlock(width, kernel_size, residual_scale) for _ in range(depth)),
+            nn.Conv2d(width, outputs, kernel_size, padding=kernel_size // 2),
         )

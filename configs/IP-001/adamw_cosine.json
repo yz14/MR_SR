@@ -1,0 +1,24 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "baseline.json",
+  "experiment": {
+    "name": "adamw_cosine",
+    "description": "第二阶段组合示例，使用随机截止频率、概率加噪和余弦退火"
+  },
+  "degradation": {
+    "frequency_cutoff": 0.9,
+    "random_cutoff": [0.8, 1.0]
+  },
+  "augmentation": {
+    "noise_probability": 0.5,
+    "noise_min": 0.002,
+    "noise_max": 0.012
+  },
+  "model": {
+    "params": { "kernel_size": 5, "residual_scale": 0.2 }
+  },
+  "training": { "epochs": 10, "gradient_clip": 1.0 },
+  "optimizer": { "name": "AdamW", "weight_decay": 0.01 },
+  "scheduler": { "name": "CosineAnnealingLR", "t_max": 10, "eta_min": 1e-6 },
+  "checkpoint": { "save_interval": 5 }
+}

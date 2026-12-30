@@ -32,8 +32,23 @@ def _finite(text):
     return value
 
 
+def _local_path(path: Path, *, reserve: int = 0) -> Path:
+    """Use extended absolute paths for long Windows runs, including their saved inputs."""
+    resolved = path.resolve()
+    value = str(resolved)
+    if (
+        os.name == "nt"
+        and len(value) + reserve > 250
+        and not value.startswith("\\\\?\\")
+    ):
+        if value.startswith("\\\\"):
+            value = "UNC\\" + value[2:]
+        return Path("\\\\?\\" + value)
+    return resolved
+
+
 def _read(path: Path) -> tuple[dict, bytes]:
-    raw = path.read_bytes()
+    raw = _local_path(path).read_bytes()
     try:
         obj = json.loads(
             raw.decode("utf-8-sig"),
@@ -54,6 +69,14 @@ def _merge(base: dict, overlay: dict) -> dict:
     result = base.copy()
     for key, value in overlay.items():
         if isinstance(value, dict) and isinstance(base.get(key), dict):
+            # Switching a scheduler changes its accepted parameters completely.
+            if (
+                key == "scheduler"
+                and "name" in value
+                and value["name"] != base[key].get("name")
+            ):
+                result[key] = value
+                continue
             value = _merge(base[key], value)
         result[key] = value
     return result
@@ -82,18 +105,16 @@ def load_config(path: Path, project: Path = PROJECT) -> LoadedConfig:
         (cfg.experiment, ("output_root",)),
         (cfg.data, ("datasets_root", "manifest", "root")),
         (cfg.model, ("init_checkpoint",)),
+        (cfg.checkpoint, ("resume_from",)),
     ):
         for name in fields:
             value = getattr(section, name)
             if value is not None:
-                setattr(section, name, str((project / value).resolve()))
-    # Reserve room for the timestamp, seed and report names on Windows hosts
-    # that enforce MAX_PATH, including deeply nested temporary directories.
-    exp = cfg.experiment
-    root = exp.output_root
-    if os.name == "nt" and len(str(Path(root) / exp.group / exp.name)) > 174:
-        if not root.startswith("\\\\?\\"):
-            if root.startswith("\\\\"):
-                root = "UNC\\" + root[2:]
-            exp.output_root = "\\\\?\\" + root
+                # Leave room for the group, experiment, run id and generated reports.
+                reserve = 0
+                if name == "output_root":
+                    reserve = len(cfg.experiment.group) + len(cfg.experiment.name) + 78
+                setattr(
+                    section, name, str(_local_path(project / value, reserve=reserve))
+                )
     return LoadedConfig(cfg, raw, base_raw)

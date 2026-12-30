@@ -1,14 +1,17 @@
-"""Run validated configurations without changing the training loop or old CLI."""
+"""Execute validated experiments with the same training loop as the original CLI."""
 
+import random
 import sys
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from ..config import LoadedConfig
 from ..experiment import fit, write_report
+from ..optimization import deterministic_scope
 from .preflight import check_device, check_training, resolve_cases
 from .records import allocate, epoch_report, index_run, snapshot
 
@@ -27,6 +30,21 @@ class _Tee:
 
 
 def execute(loaded: LoadedConfig, *, check: bool = False) -> Path | None:
+    # Keep Python and NumPy transforms reproducible without saving the caller's
+    # unrelated random streams in snapshots or leaking resumed states to it.
+    seed = loaded.settings.experiment.seed
+    python_state, numpy_state = random.getstate(), np.random.get_state()
+    try:
+        random.seed(seed)
+        np.random.seed(np.random.SeedSequence(seed).generate_state(4))
+        with deterministic_scope(loaded.settings.runtime.deterministic):
+            return _execute(loaded, check=check)
+    finally:
+        random.setstate(python_state)
+        np.random.set_state(numpy_state)
+
+
+def _execute(loaded: LoadedConfig, *, check: bool) -> Path | None:
     cfg = loaded.settings
     torch.set_num_threads(cfg.runtime.threads)
     check_device(cfg.runtime.device)
@@ -57,6 +75,8 @@ def execute(loaded: LoadedConfig, *, check: bool = False) -> Path | None:
                 run,
                 cfg.runtime.device,
                 init,
+                cfg.optimization(),
+                cfg.checkpoint.policy(),
             )
             metrics = epoch_report(run, cfg.optimizer.lr)
             state["status"] = "completed"

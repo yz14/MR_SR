@@ -1,7 +1,9 @@
 """In-plane sampling on the last two axes (..., rows=y, columns=x)."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from fractions import Fraction
+from functools import lru_cache
 from typing import NamedTuple
 
 import torch
@@ -15,7 +17,18 @@ class Bands(NamedTuple):
     corner: Tensor
 
 
-def _project(image: Tensor, axis: int, scale: int, block: bool) -> Tensor:
+@lru_cache(maxsize=128)
+def frequency_limit(lr_size: int, cutoff: float) -> int:
+    """Exclusive |k| bound. Decimal ratios such as 0.14 must exclude exact edge bins."""
+    if cutoff == 1:
+        return (lr_size + 1) // 2
+    return math.ceil(lr_size * Fraction(str(cutoff)) / 2)
+
+
+def _project(image: Tensor, axis: int, scale: int, block: bool, cutoff: float) -> Tensor:
+    # FFTs on half precision can be unsupported (e.g. non-power-of-two MRI grids).
+    if image.dtype in (torch.float16, torch.bfloat16):
+        image = image.float()
     if scale == 1:
         return image
     n = image.size(axis)
@@ -28,7 +41,7 @@ def _project(image: Tensor, axis: int, scale: int, block: bool) -> Tensor:
 
     # Integer bin test avoids floating-point ambiguity at the coarse Nyquist.
     k = torch.arange(n, device=image.device)
-    mask = 2 * scale * torch.minimum(k, n - k) < n
+    mask = torch.minimum(k, n - k) < frequency_limit(n // scale, cutoff)
     mask = mask.view(n, 1) if axis == -2 else mask
     filtered = torch.fft.ifft(torch.fft.fft(image, dim=axis) * mask, dim=axis)
     return filtered if image.is_complex() else filtered.real
@@ -46,6 +59,7 @@ class Sampling:
     sx: int = 2
     sy: int = 2
     phase: float = 0.0
+    cutoff: float = 1.0
 
     def __post_init__(self):
         if self.family not in ("F", "B", "M"):
@@ -56,6 +70,15 @@ class Sampling:
             raise ValueError("Phase must be finite")
         if self.phase and self.family != "M":
             raise ValueError("Only M supports simulated phase")
+        if not 0 < self.cutoff <= 1 or (self.family != "F" and self.cutoff != 1):
+            raise ValueError("Only F supports a relative cutoff in (0, 1]")
+
+    def spec(self) -> dict:
+        """Keep historical checkpoint and evaluation metadata for the default operator."""
+        values = asdict(self)
+        if self.cutoff == 1:
+            values.pop("cutoff")
+        return values
 
     @property
     def linear(self) -> "Sampling":
@@ -70,12 +93,12 @@ class Sampling:
     def px(self, image: Tensor) -> Tensor:
         if self.family == "M":
             raise ValueError("Magnitude is nonlinear. Use .linear for the F surrogate.")
-        return _project(image, -1, self.sx, self.family == "B")
+        return _project(image, -1, self.sx, self.family == "B", self.cutoff)
 
     def py(self, image: Tensor) -> Tensor:
         if self.family == "M":
             raise ValueError("Magnitude is nonlinear. Use .linear for the F surrogate.")
-        return _project(image, -2, self.sy, self.family == "B")
+        return _project(image, -2, self.sy, self.family == "B", self.cutoff)
 
     def base(self, image: Tensor) -> Tensor:
         return self.py(self.px(image))

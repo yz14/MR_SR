@@ -1,7 +1,7 @@
 """Matched training batches for all in-plane SR methods."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 import torch.nn.functional as F
@@ -10,6 +10,7 @@ from torch import Tensor, nn
 from .data.volumes import Case, intensity, load_volume
 from .models.common import Prediction, Spacing
 from .operators import Bands, Sampling
+from .optimization import Optimization, UpdatePolicy
 
 
 @dataclass(frozen=True)
@@ -25,13 +26,24 @@ class TrainConfig:
     noise_max: float = 0.0
     train_scales: tuple[int, ...] = ()
     swap_axes: bool = False
+    noise_min: float = 0.0
+    noise_probability: float = 1.0
+    random_cutoff: tuple[float, ...] = ()
 
     def __post_init__(self):
         if (
             min(self.epochs, self.batch_size) < 1
             or not 0 < self.lr < math.inf
             or not 0 <= self.auxiliary < math.inf
-            or not 0 <= self.noise_max < math.inf
+            or not 0 <= self.noise_min <= self.noise_max < math.inf
+            or not 0 <= self.noise_probability <= 1
+            or (
+                self.random_cutoff
+                and (
+                    len(self.random_cutoff) != 2
+                    or not 0 < self.random_cutoff[0] <= self.random_cutoff[1] <= 1
+                )
+            )
             or any(s < 2 for s in self.train_scales)
             or (self.patch is not None and self.patch < 1)
         ):
@@ -43,18 +55,34 @@ def training_operator(op: Sampling, config: TrainConfig, rng: torch.Generator) -
     if config.train_scales:
         index = torch.randint(len(config.train_scales), (), generator=rng).item()
         scale = config.train_scales[index]
-        return Sampling(op.family, scale, scale)
-    if config.swap_axes and torch.rand((), generator=rng).item() < 0.5:
-        return Sampling(op.family, op.sy, op.sx)
+        op = replace(op, sx=scale, sy=scale)
+    elif config.swap_axes and torch.rand((), generator=rng).item() < 0.5:
+        op = replace(op, sx=op.sy, sy=op.sx)
+    if config.random_cutoff:
+        low, high = config.random_cutoff
+        op = replace(op, cutoff=low + (high - low) * torch.rand((), generator=rng).item())
     return op
 
 
-def training_input(low: Tensor, noise_max: float, rng: torch.Generator) -> Tensor:
+def training_input(
+    low: Tensor,
+    noise_max: float,
+    rng: torch.Generator,
+    *,
+    noise_min: float = 0.0,
+    probability: float = 1.0,
+) -> Tensor:
     """Independent Gaussian noise levels relative to each clean LR slice's peak."""
-    if not noise_max:
+    if not noise_max or probability == 0:
         return low
     peak = low.abs().amax(dim=(-2, -1), keepdim=True)
-    sigma = torch.rand(peak.shape, generator=rng) * noise_max * peak
+    # No extra RNG draws for legacy settings, including the zero-noise case.
+    level = torch.rand(peak.shape, generator=rng) * (noise_max - noise_min)
+    if noise_min:
+        level += noise_min
+    if probability < 1:
+        level *= torch.rand(peak.shape, generator=rng) < probability
+    sigma = level * peak
     return low + sigma * torch.randn(low.shape, dtype=low.dtype, generator=rng)
 
 
@@ -63,7 +91,7 @@ def tasks(op: Sampling, dual_only: bool) -> tuple[Sampling, ...]:
         raise ValueError("Train on a two-axis F or B task. M is a stress test.")
     if dual_only:
         return (op,)
-    return (Sampling(op.family, op.sx, 1), Sampling(op.family, 1, op.sy), op)
+    return (replace(op, sy=1), replace(op, sx=1), op)
 
 
 def loss(
@@ -124,9 +152,12 @@ def train_epoch(
     op: Sampling,
     config: TrainConfig,
     rng: torch.Generator,
+    update: UpdatePolicy | None = None,
 ) -> dict:
     """One optimizer step includes x-only, y-only and xy for the same reference(s)."""
     device = next(model.parameters()).device
+    if update is None:
+        update = UpdatePolicy(device, Optimization())
     model.train()
     total, count, steps = 0.0, 0, 0
     for i in torch.randperm(len(cases), generator=rng).tolist():
@@ -136,7 +167,13 @@ def train_epoch(
         operators = tasks(selected, config.dual_only)
         observations = []
         for task in operators:
-            low = training_input(volume.observe(task).contiguous(), config.noise_max, rng)
+            low = training_input(
+                volume.observe(task).contiguous(),
+                config.noise_max,
+                rng,
+                noise_min=config.noise_min,
+                probability=config.noise_probability,
+            )
             observations.append((task, low, intensity(low)))
 
         indices = torch.randperm(len(images), generator=rng)
@@ -144,21 +181,22 @@ def train_epoch(
             window = crop_window(images, selected, config.patch, rng)
             optimizer.zero_grad(set_to_none=True)
             for task, low, scale in observations:
-                value = batch_loss(
-                    model,
-                    (images[batch] / scale).to(device),
-                    (low[batch] / scale).to(device),
-                    task,
-                    volume.spacing,
-                    window,
-                    # Coil combination is nonlinear. Never supervise fictitious orthogonal bands.
-                    config.auxiliary if volume.kspace is None else 0.0,
-                ) / len(operators)
+                with update.autocast():
+                    value = batch_loss(
+                        model,
+                        (images[batch] / scale).to(device),
+                        (low[batch] / scale).to(device),
+                        task,
+                        volume.spacing,
+                        window,
+                        # Coil combination is nonlinear. Never supervise fictitious orthogonal bands.
+                        config.auxiliary if volume.kspace is None else 0.0,
+                    ) / len(operators)
                 if not torch.isfinite(value):
                     raise FloatingPointError("Non-finite reconstruction loss")
-                value.backward()
+                update.backward(value)
                 total += value.item() * len(batch)
-            optimizer.step()
+            update.step(model, optimizer)
             count += len(batch)
             steps += 1
     return {"loss": total / count, "slices": count, "steps": steps}

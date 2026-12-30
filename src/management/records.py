@@ -5,6 +5,7 @@ import hashlib
 import json
 import platform
 import subprocess
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -123,7 +124,7 @@ def epoch_report(run: Path, lr: float) -> dict:
     for entry in history["epochs"]:
         train = {k: v for k, v in entry.items() if k != "val"}
         val = {f"val_{k}": v for k, v in entry["val"].items()}
-        rows.append({**train, "lr": lr, **val})
+        rows.append({**train, "lr": train.get("lr", lr), **val})
     with (run / "metrics.csv").open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -132,8 +133,38 @@ def epoch_report(run: Path, lr: float) -> dict:
     return {
         "parameters": details["parameters"],
         "best_epoch": best,
+        **(
+            {"resumed_epoch": details["resumed_epoch"]}
+            if "resumed_epoch" in details
+            else {}
+        ),
         **{k: selected[k] for k in ("val_fg_nrmse", "val_psnr_db", "val_ssim")},
     }
+
+
+def _upgrade_index(target: Path, columns: list[str], old_columns: list[str]) -> None:
+    """Extend only the known first-stage table, retaining all existing cells."""
+    with target.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.reader(stream, strict=True)
+        header = next(reader, None)
+        if header == columns:
+            return
+        if header != old_columns:
+            raise ValueError(f"Unexpected columns in {target}")
+        rows = list(reader)
+    if any(len(row) != len(header) for row in rows):
+        raise ValueError(f"Unexpected row length in {target}")
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+        path = Path(temp.name)
+    try:
+        with path.open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(columns)
+            blanks = [""] * (len(columns) - len(header))
+            writer.writerows(row + blanks for row in rows)
+        path.replace(target)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def index_run(run: Path, cfg: ExperimentConfig, status: str, metrics: dict) -> None:
@@ -169,6 +200,22 @@ def index_run(run: Path, cfg: ExperimentConfig, status: str, metrics: dict) -> N
         "val_ssim": None,
         "directory": run.relative_to(root).as_posix(),
     }
+    old_columns = list(fields)
+    fields.update(
+        kernel_size=cfg.model.params.kernel_size,
+        residual_scale=cfg.model.params.residual_scale,
+        frequency_cutoff=cfg.degradation.frequency_cutoff,
+        random_cutoff=",".join(map(str, cfg.degradation.random_cutoff or ())),
+        noise_probability=cfg.augmentation.noise_probability,
+        noise_min=cfg.augmentation.noise_min,
+        optimizer=cfg.optimizer.name,
+        weight_decay=cfg.optimizer.weight_decay,
+        scheduler=cfg.scheduler.name,
+        gradient_clip=cfg.training.gradient_clip,
+        precision=cfg.runtime.precision(),
+        deterministic=cfg.runtime.deterministic,
+        resumed_epoch=None,
+    )
     fields.update(metrics)
     # Prevent user-specified dataset or modality names being treated as spreadsheet formulas.
     for key, value in fields.items():
@@ -176,13 +223,11 @@ def index_run(run: Path, cfg: ExperimentConfig, status: str, metrics: dict) -> N
             fields[key] = "'" + value
     target = root / "experiments.csv"
     with FileLock(str(target) + ".lock", timeout=15):
-        with target.open("a+", newline="", encoding="utf-8-sig") as stream:
-            stream.seek(0)
-            header = next(csv.reader(stream), None)
-            if header and header != list(fields):
-                raise ValueError(f"Unexpected columns in {target}")
-            stream.seek(0, 2)
+        exists = target.exists() and target.stat().st_size > 0
+        if exists:
+            _upgrade_index(target, list(fields), old_columns)
+        with target.open("a", newline="", encoding="utf-8-sig") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(fields))
-            if not header:
+            if not exists:
                 writer.writeheader()
             writer.writerow(fields)

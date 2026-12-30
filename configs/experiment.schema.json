@@ -3,6 +3,21 @@
     "Augmentation": {
       "additionalProperties": false,
       "properties": {
+        "noise_probability": {
+          "default": 1.0,
+          "description": "每个任务每张 LR 切片独立加噪的概率",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Noise Probability",
+          "type": "number"
+        },
+        "noise_min": {
+          "default": 0.0,
+          "description": "相对切片峰值的噪声标准差下限",
+          "minimum": 0,
+          "title": "Noise Min",
+          "type": "number"
+        },
         "noise_max": {
           "anyOf": [
             {
@@ -37,9 +52,108 @@
           "exclusiveMinimum": 0,
           "title": "Depth",
           "type": "integer"
+        },
+        "kernel_size": {
+          "default": 3,
+          "description": "Restorer 的奇数卷积核边长，自动对称填充",
+          "exclusiveMinimum": 0,
+          "title": "Kernel Size",
+          "type": "integer"
+        },
+        "residual_scale": {
+          "default": 0.1,
+          "description": "每个残差块内分支的缩放系数",
+          "minimum": 0,
+          "title": "Residual Scale",
+          "type": "number"
         }
       },
       "title": "Backbone",
+      "type": "object"
+    },
+    "Checkpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "save_best": {
+          "default": true,
+          "description": "导出最佳验证轮次 best.pt",
+          "title": "Save Best",
+          "type": "boolean"
+        },
+        "save_last": {
+          "default": true,
+          "description": "每轮保存可续训的 last.pt",
+          "title": "Save Last",
+          "type": "boolean"
+        },
+        "save_interval": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "每隔 N 轮额外保留完整训练状态",
+          "title": "Save Interval"
+        },
+        "resume_from": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "从完整轮次快照恢复，新实验保留历史和最佳权重",
+          "title": "Resume From"
+        }
+      },
+      "title": "Checkpoint",
+      "type": "object"
+    },
+    "Constant": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "none",
+          "default": "none",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "title": "Constant",
+      "type": "object"
+    },
+    "Cosine": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "CosineAnnealingLR",
+          "title": "Name",
+          "type": "string"
+        },
+        "t_max": {
+          "description": "余弦退火到最低学习率所用轮数，续训时保持不变",
+          "exclusiveMinimum": 0,
+          "title": "T Max",
+          "type": "integer"
+        },
+        "eta_min": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Eta Min",
+          "type": "number"
+        }
+      },
+      "title": "Cosine",
       "type": "object"
     },
     "Data": {
@@ -160,6 +274,42 @@
           "description": "训练时以 50% 概率交换横纵倍率，与 random_scales 互斥",
           "title": "Swap Axes",
           "type": "boolean"
+        },
+        "frequency_cutoff": {
+          "anyOf": [
+            {
+              "const": "auto",
+              "type": "string"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            }
+          ],
+          "default": "auto",
+          "description": "F 截止边界相对原倍率边界的比例，auto 沿用原算法",
+          "title": "Frequency Cutoff"
+        },
+        "random_cutoff": {
+          "anyOf": [
+            {
+              "items": {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "仅训练时每例均匀抽取截止比例 [下限, 上限]",
+          "title": "Random Cutoff"
         }
       },
       "title": "Degradation",
@@ -264,15 +414,97 @@
     "Optimizer": {
       "additionalProperties": false,
       "properties": {
+        "name": {
+          "default": "Adam",
+          "enum": [
+            "Adam",
+            "AdamW",
+            "SGD"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
         "lr": {
           "default": 0.0001,
-          "description": "Adam 学习率",
+          "description": "初始学习率",
           "exclusiveMinimum": 0,
           "title": "Lr",
           "type": "number"
+        },
+        "weight_decay": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Weight Decay",
+          "type": "number"
+        },
+        "betas": {
+          "default": [
+            0.9,
+            0.999
+          ],
+          "description": "Adam 和 AdamW 的一、二阶矩衰减系数",
+          "items": {
+            "exclusiveMaximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Betas",
+          "type": "array"
+        },
+        "eps": {
+          "default": 1e-08,
+          "exclusiveMinimum": 0,
+          "title": "Eps",
+          "type": "number"
+        },
+        "momentum": {
+          "default": 0.0,
+          "description": "SGD 动量",
+          "minimum": 0,
+          "title": "Momentum",
+          "type": "number"
+        },
+        "nesterov": {
+          "default": false,
+          "title": "Nesterov",
+          "type": "boolean"
         }
       },
       "title": "Optimizer",
+      "type": "object"
+    },
+    "Plateau": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "ReduceLROnPlateau",
+          "title": "Name",
+          "type": "string"
+        },
+        "factor": {
+          "default": 0.1,
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Factor",
+          "type": "number"
+        },
+        "patience": {
+          "default": 10,
+          "description": "允许验证集前景 NRMSE 未改善的轮数",
+          "minimum": 0,
+          "title": "Patience",
+          "type": "integer"
+        },
+        "min_lr": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Min Lr",
+          "type": "number"
+        }
+      },
+      "title": "Plateau",
       "type": "object"
     },
     "Preprocessing": {
@@ -313,9 +545,57 @@
           "exclusiveMinimum": 0,
           "title": "Threads",
           "type": "integer"
+        },
+        "mixed_precision": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "fp16",
+                "bf16"
+              ],
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "false 使用 FP32，true 在 CUDA 使用 FP16、CPU 使用 BF16，也可显式指定",
+          "title": "Mixed Precision"
+        },
+        "deterministic": {
+          "default": false,
+          "description": "要求 PyTorch 使用确定性算法，不支持的算子会报错",
+          "title": "Deterministic",
+          "type": "boolean"
         }
       },
       "title": "Runtime",
+      "type": "object"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "StepLR",
+          "title": "Name",
+          "type": "string"
+        },
+        "step_size": {
+          "description": "每隔多少轮衰减一次",
+          "exclusiveMinimum": 0,
+          "title": "Step Size",
+          "type": "integer"
+        },
+        "gamma": {
+          "default": 0.1,
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Gamma",
+          "type": "number"
+        }
+      },
+      "title": "Step",
       "type": "object"
     },
     "Training": {
@@ -333,6 +613,20 @@
           "exclusiveMinimum": 0,
           "title": "Batch Size",
           "type": "integer"
+        },
+        "gradient_clip": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "累积并反缩放后的全局梯度范数上限",
+          "title": "Gradient Clip"
         },
         "tasks": {
           "default": [
@@ -391,6 +685,35 @@
     "optimizer": {
       "$ref": "#/$defs/Optimizer"
     },
+    "scheduler": {
+      "discriminator": {
+        "mapping": {
+          "CosineAnnealingLR": "#/$defs/Cosine",
+          "ReduceLROnPlateau": "#/$defs/Plateau",
+          "StepLR": "#/$defs/Step",
+          "none": "#/$defs/Constant"
+        },
+        "propertyName": "name"
+      },
+      "title": "Scheduler",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Constant"
+        },
+        {
+          "$ref": "#/$defs/Step"
+        },
+        {
+          "$ref": "#/$defs/Cosine"
+        },
+        {
+          "$ref": "#/$defs/Plateau"
+        }
+      ]
+    },
+    "checkpoint": {
+      "$ref": "#/$defs/Checkpoint"
+    },
     "loss": {
       "$ref": "#/$defs/Loss"
     },
@@ -423,6 +746,36 @@
         "required": [
           "group",
           "name"
+        ]
+      },
+      "scheduler": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Constant",
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "$ref": "#/$defs/Step",
+            "required": [
+              "name",
+              "step_size"
+            ]
+          },
+          {
+            "$ref": "#/$defs/Cosine",
+            "required": [
+              "name",
+              "t_max"
+            ]
+          },
+          {
+            "$ref": "#/$defs/Plateau",
+            "required": [
+              "name"
+            ]
+          }
         ]
       }
     }

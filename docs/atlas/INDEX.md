@@ -11,9 +11,11 @@
 | 数据规整和更新清单 | [入库说明](../../scripts/data/ORGANIZE.md)及 `scripts/data/organize.py::main`。CSV 导入与手工追加分别看 `src/data/ingest.py::import_csv` 和 `index_folder`。DICOM 坐标、标签放回看 `src/data/conversion.py` |
 | 同名配对和混合数据集 | `src/data/catalog.py::inventory`、`read_lists`、`assignments`、`publish`。实验用 `src/data/volumes.py::read_datasets`，旧 CSV 用 `read_manifest`，先检查患者分组 |
 | 读取、缓存和退化 | `src/data/volumes.py::load_volume`、`Volume.observe`，可选二维缓存见 `src/data/cache.py`。原始复数数据只在 `src/data/kspace.py::truncate` 截频后合成 |
-| 调整投影、倍率或采样起点 | `src/operators.py::Sampling`，参数顺序为 x、y，张量末两维为 y、x |
+| 调整投影、倍率、截频或采样起点 | `src/operators.py::Sampling`，参数顺序为 x、y，张量末两维为 y、x。图像与自定义复数频带共用 `frequency_limit`。评测从权重继承固定截止比例 |
 | JSON 实验入口与参数 | [实验指南](../../configs/README.md)、`main.py::main`。单层继承和路径见 `src/config/loader.py::load_config`，参数定义与训练映射见 `src/config/settings.py::ExperimentConfig`、`Model.spec`。字段变化后用 `python -m src.config.schema` 更新编辑器提示 |
 | 预检、快照与实验表 | `src/management/runner.py::execute` 调用 `preflight.py::check_training` 或原有 `fit`。两者共享 `src/experiment.py::prepare_training`。`src/management/records.py` 管理运行目录、数据清单摘要、最佳验证轮次和 CSV。新旧入口对照见 `tests/test_managed_runs.py` |
+| 优化器、调度器和训练精度 | `src/config/settings.py::ExperimentConfig.optimization` 生成策略，`src/optimization.py::Optimization.build` 创建优化器、调度器和 `UpdatePolicy`。后者管理混合精度、梯度反缩放与裁剪。确定性算法的开关由 `runner.execute` 限定到单次运行 |
+| 续训、定期留档与最佳权重 | `src/checkpoints.py::TrainingState.create` 在预检和训练时核对并恢复完整状态。`finish_epoch` 在验证后调度并保存。`src/experiment.py::restore` 读取推理权重。连续训练和续训对照见 `tests/test_training_options.py` |
 | 新方案与对照 | `src/models/__init__.py::MODELS`、`src/models/common.py::Prediction`。IP-001 在 `src/models/ip001.py::Relay`，其余对照在 `src/models/controls.py` |
 | 交互训练流程图 | [流程.html](../流程.html) 可离线打开。向 `docs/flow/plans.js` 登记方案，按需覆盖 `pipeline.js` 的步骤。流程页见 `page.js` 和 `style.css`。两页的控件、参数校验与链接见 `controls.js` 和 `controls.css` |
 | 模型架构图 | [IP-001](../models/IP-001/index.html) 的 `relay.js::RelayView.describe` 生成调用路径与监督项，`model.js` 关联总图、五通道输入和转置顺序。在 `plans.js` 填写相对流程页的 `architecture` 路径接入第 7 步，同一路径的方案共用切换菜单 |
@@ -25,8 +27,8 @@
 ## 数据流与扩展
 
 1. `main.py` 的 JSON 入口与 `scripts/sr.py::main` 的原命令行入口均组装清单、采样条件、模型和实验参数，调用同一训练循环。训练与评测各自读取完整序列，体数据约定为 `[S,1,H,W]`，单次网络输入为 `[N,1,H,W]`。
-2. `Volume.observe` 分派至原始复数截频或 `Sampling.degrade`。训练用 `training_operator` 和 `training_input` 做在线随机增强，评测固定退化。用 `volumes.intensity` 统一强度单位，再由 `Sampling.lift` 升网格。模型只收到底图和条件，禁止传入真值条带。
-3. 新方法在 `src/models/` 实现 `forward(base, op, spacing, *, hard)`，返回至少含 `image` 的 `Prediction`，在 `MODELS` 注册宽度和深度构造器。仅有最终图时自动使用重建损失。补充模型特有的约束测试。
+2. `training_operator` 逐例选取训练倍率与截止比例，`Volume.observe` 分派至原始复数截频或 `Sampling.degrade`。`training_input` 按任务逐切片加噪，评测使用固定退化。用 `volumes.intensity` 统一强度单位，再由 `Sampling.lift` 升网格。模型只收到底图和条件，禁止传入真值条带。
+3. 新方法在 `src/models/` 实现 `forward(base, op, spacing, *, hard)`，返回至少含 `image` 的 `Prediction`，在 `MODELS` 注册构造器。主干接收宽度、深度及可选卷积核与残差缩放参数。仅有最终图时自动使用重建损失。补充模型特有的约束测试。
 4. `python -m pytest -q tests` 覆盖投影恒等式、网络接力、真实清单格式的合成小实验及配对统计。具体环境见根目录 README。
 
 ## 敏感区域与结构

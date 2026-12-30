@@ -4,6 +4,7 @@ from pathlib import Path
 
 import torch
 
+from ..checkpoints import TrainingState
 from ..config import ExperimentConfig
 from ..data.volumes import Case, load_volume, read_datasets, read_manifest, select
 from ..experiment import prepare_training
@@ -25,6 +26,8 @@ def resolve_cases(cfg: ExperimentConfig) -> list[Case]:
             raise ValueError(f"Raw k-space in {split} requires family F")
     if cfg.model.init_checkpoint and not Path(cfg.model.init_checkpoint).is_file():
         raise ValueError("model.init_checkpoint file not found")
+    if cfg.checkpoint.resume_from and not Path(cfg.checkpoint.resume_from).is_file():
+        raise ValueError("checkpoint.resume_from file not found")
     return cases
 
 
@@ -66,27 +69,31 @@ def check_training(cfg: ExperimentConfig, cases: list[Case]) -> None:
     train_cfg = cfg.train_config()
     op = cfg.degradation.sampling()
     init = Path(cfg.model.init_checkpoint) if cfg.model.init_checkpoint else None
-    train, val, model, _, info = prepare_training(
+    train, val, model, rng, info = prepare_training(
         cases, op, cfg.model.spec(), train_cfg, cfg.runtime.device, init
+    )
+    state = TrainingState.create(
+        model, rng, info, cfg.optimization(), cfg.checkpoint.policy(), train, val
     )
     operators = cfg.degradation.train_operators()
     _check_grids(train, operators, cfg)
     _check_grids(val, [op], cfg)
     # Use a small, aligned synthetic field even when the config requests full slices.
     for geometry in operators:
-        h, w = 2 * geometry.sy, 2 * geometry.sx
+        h, w = 4 * geometry.sy, 4 * geometry.sx
         ref = torch.linspace(0, 1, h * w).reshape(1, 1, h, w)
         model.zero_grad(set_to_none=True)
         for task in tasks(geometry, train_cfg.dual_only):
-            value = batch_loss(
-                model,
-                ref.to(cfg.runtime.device),
-                task.degrade(ref).to(cfg.runtime.device),
-                task,
-                (1.0, 1.0),
-                (slice(None), slice(None)),
-                train_cfg.auxiliary,
-            )
+            with state.update.autocast():
+                value = batch_loss(
+                    model,
+                    ref.to(cfg.runtime.device),
+                    task.degrade(ref).to(cfg.runtime.device),
+                    task,
+                    (1.0, 1.0),
+                    (slice(None), slice(None)),
+                    train_cfg.auxiliary,
+                )
             if not torch.isfinite(value):
                 raise ValueError("Non-finite preflight loss")
             value.backward()
@@ -95,5 +102,6 @@ def check_training(cfg: ExperimentConfig, cases: list[Case]) -> None:
             raise ValueError("Missing or non-finite preflight gradients")
     print(
         f"Check passed. train={len(train)}, val={len(val)}, parameters={info['parameters']}, "
-        f"device={cfg.runtime.device}, training scales={[(o.sx, o.sy) for o in operators]}"
+        f"device={cfg.runtime.device}, precision={cfg.runtime.precision()}, "
+        f"training scales={list(dict.fromkeys((o.sx, o.sy) for o in operators))}"
     )

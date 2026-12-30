@@ -22,6 +22,16 @@ def editor_schema() -> dict:
             "experiment": {"required": schema["$defs"]["Experiment"].pop("required")}
         },
     }
+    # A child can override just gamma or patience. Validate the full tagged
+    # variant only in standalone files (and at runtime after inheritance).
+    scheduler = schema["properties"]["scheduler"]
+    variants = scheduler.pop("oneOf")
+    scheduler["anyOf"] = variants
+    complete = []
+    for ref in variants:
+        section = schema["$defs"][ref["$ref"].rsplit("/", 1)[1]]
+        complete.append({**ref, "required": section.pop("required", ["name"])})
+    schema["then"]["properties"]["scheduler"] = {"oneOf": complete}
     return schema
 
 

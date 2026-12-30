@@ -12,14 +12,17 @@ from pydantic import (
     model_validator,
 )
 
+from ..checkpoints import CheckpointPolicy
 from ..models import MODELS
 from ..operators import Sampling
+from ..optimization import Optimization
 from ..training import TrainConfig
 
 PROJECT = Path(__file__).resolve().parents[2]
 Text = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
 Folder = Annotated[str, StringConstraints(pattern=r"^[\w][\w.-]{0,63}$")]
 Factor = Annotated[int, Field(ge=2)]
+Cutoff = Annotated[float, Field(gt=0, le=1)]
 
 
 class Section(BaseModel):
@@ -53,6 +56,18 @@ class Experiment(Section):
 class Runtime(Section):
     device: Text = Field("cpu", description="PyTorch 设备，例如 cpu 或 cuda:0")
     threads: PositiveInt = Field(1, description="PyTorch CPU 线程数")
+    mixed_precision: bool | Literal["fp16", "bf16"] = Field(
+        False,
+        description="false 使用 FP32，true 在 CUDA 使用 FP16、CPU 使用 BF16，也可显式指定",
+    )
+    deterministic: bool = Field(
+        False, description="要求 PyTorch 使用确定性算法，不支持的算子会报错"
+    )
+
+    def precision(self) -> str:
+        if self.mixed_precision is True:
+            return "fp16" if self.device.startswith("cuda") else "bf16"
+        return self.mixed_precision or "fp32"
 
 
 class Data(Section):
@@ -98,28 +113,49 @@ class Degradation(Section):
     swap_axes: bool = Field(
         False, description="训练时以 50% 概率交换横纵倍率，与 random_scales 互斥"
     )
+    frequency_cutoff: Literal["auto"] | Cutoff = Field(
+        "auto", description="F 截止边界相对原倍率边界的比例，auto 沿用原算法"
+    )
+    random_cutoff: list[Cutoff] | None = Field(
+        None,
+        min_length=2,
+        max_length=2,
+        description="仅训练时每例均匀抽取截止比例 [下限, 上限]",
+    )
 
     @model_validator(mode="after")
     def exclusive(self):
         if self.random_scales and self.swap_axes:
             raise ValueError("random_scales and swap_axes are mutually exclusive")
+        if self.family != "F" and (
+            self.frequency_cutoff != "auto" or self.random_cutoff
+        ):
+            raise ValueError("frequency_cutoff and random_cutoff require family F")
+        if self.random_cutoff and self.random_cutoff[0] > self.random_cutoff[1]:
+            raise ValueError("random_cutoff must be ordered")
         return self
 
     def sampling(self) -> Sampling:
-        return Sampling(self.family, *self.scale)
+        cutoff = 1.0 if self.frequency_cutoff == "auto" else self.frequency_cutoff
+        return Sampling(self.family, *self.scale, cutoff=cutoff)
 
     def train_operators(self) -> list[Sampling]:
-        if self.random_scales:
-            return [
-                Sampling(self.family, s, s) for s in dict.fromkeys(self.random_scales)
-            ]
         op = self.sampling()
-        if self.swap_axes and op.sx != op.sy:
-            return [op, Sampling(op.family, op.sy, op.sx)]
-        return [op]
+        scales = [(s, s) for s in self.random_scales] or [(op.sx, op.sy)]
+        if self.swap_axes:
+            scales.append((op.sy, op.sx))
+        return [
+            Sampling(self.family, x, y, cutoff=c)
+            for x, y in dict.fromkeys(scales)
+            for c in dict.fromkeys(self.random_cutoff or [op.cutoff])
+        ]
 
 
 class Augmentation(Section):
+    noise_probability: float = Field(
+        1.0, ge=0, le=1, description="每个任务每张 LR 切片独立加噪的概率"
+    )
+    noise_min: float = Field(0.0, ge=0, description="相对切片峰值的噪声标准差下限")
     noise_max: float | None = Field(
         None,
         ge=0,
@@ -130,6 +166,16 @@ class Augmentation(Section):
 class Backbone(Section):
     width: PositiveInt = Field(32, description="主干特征通道数")
     depth: PositiveInt = Field(4, description="主干残差块数")
+    kernel_size: PositiveInt = Field(
+        3, description="Restorer 的奇数卷积核边长，自动对称填充"
+    )
+    residual_scale: float = Field(0.1, ge=0, description="每个残差块内分支的缩放系数")
+
+    @model_validator(mode="after")
+    def check_kernel(self):
+        if self.kernel_size % 2 == 0:
+            raise ValueError("kernel_size must be odd")
+        return self
 
 
 class Model(Section):
@@ -150,12 +196,21 @@ class Model(Section):
         return self
 
     def spec(self) -> dict:
-        return {"name": self.name, **self.params.model_dump()}
+        # Default backbone checkpoints keep exactly the original keys.
+        return {
+            "name": self.name,
+            "width": self.params.width,
+            "depth": self.params.depth,
+            **self.params.model_dump(exclude_defaults=True),
+        }
 
 
 class Training(Section):
     epochs: PositiveInt = 1
     batch_size: PositiveInt = Field(1, description="每批切片数")
+    gradient_clip: float | None = Field(
+        None, gt=0, description="累积并反缩放后的全局梯度范数上限"
+    )
     tasks: list[str] = Field(
         default=["x", "y", "xy"],
         description="三任务等权累积梯度，或仅训练 xy",
@@ -170,7 +225,79 @@ class Training(Section):
 
 
 class Optimizer(Section):
-    lr: float = Field(1e-4, gt=0, description="Adam 学习率")
+    name: Literal["Adam", "AdamW", "SGD"] = "Adam"
+    lr: float = Field(1e-4, gt=0, description="初始学习率")
+    weight_decay: float = Field(0.0, ge=0)
+    betas: list[Annotated[float, Field(ge=0, lt=1)]] = Field(
+        default=[0.9, 0.999],
+        min_length=2,
+        max_length=2,
+        description="Adam 和 AdamW 的一、二阶矩衰减系数",
+    )
+    eps: float = Field(1e-8, gt=0)
+    momentum: float = Field(0.0, ge=0, description="SGD 动量")
+    nesterov: bool = False
+
+    @model_validator(mode="after")
+    def compatible(self):
+        if self.name == "SGD":
+            if self.betas != [0.9, 0.999] or self.eps != 1e-8:
+                raise ValueError("SGD does not accept custom betas or eps")
+            if self.nesterov and not self.momentum:
+                raise ValueError("Nesterov requires positive momentum")
+        elif self.momentum or self.nesterov:
+            raise ValueError("momentum and nesterov apply only to SGD")
+        return self
+
+    def spec(self):
+        params = {"name": self.name, "weight_decay": self.weight_decay}
+        if self.name == "SGD":
+            return dict(params, momentum=self.momentum, nesterov=self.nesterov)
+        return dict(params, betas=tuple(self.betas), eps=self.eps)
+
+
+class Constant(Section):
+    name: Literal["none"] = "none"
+
+
+class Step(Section):
+    name: Literal["StepLR"]
+    step_size: PositiveInt = Field(description="每隔多少轮衰减一次")
+    gamma: float = Field(0.1, gt=0, le=1)
+
+
+class Cosine(Section):
+    name: Literal["CosineAnnealingLR"]
+    t_max: PositiveInt = Field(
+        description="余弦退火到最低学习率所用轮数，续训时保持不变"
+    )
+    eta_min: float = Field(0.0, ge=0)
+
+
+class Plateau(Section):
+    name: Literal["ReduceLROnPlateau"]
+    factor: float = Field(0.1, gt=0, lt=1)
+    patience: int = Field(10, ge=0, description="允许验证集前景 NRMSE 未改善的轮数")
+    min_lr: float = Field(0.0, ge=0)
+
+
+class Checkpoint(Section):
+    save_best: bool = Field(True, description="导出最佳验证轮次 best.pt")
+    save_last: bool = Field(True, description="每轮保存可续训的 last.pt")
+    save_interval: PositiveInt | None = Field(
+        None, description="每隔 N 轮额外保留完整训练状态"
+    )
+    resume_from: Text | None = Field(
+        None, description="从完整轮次快照恢复，新实验保留历史和最佳权重"
+    )
+
+    def policy(self):
+        return CheckpointPolicy(
+            self.save_best,
+            self.save_last,
+            self.save_interval,
+            Path(self.resume_from) if self.resume_from else None,
+        )
 
 
 class Loss(Section):
@@ -189,12 +316,34 @@ class ExperimentConfig(Section):
     model: Model = Field(default_factory=Model)
     training: Training = Field(default_factory=Training)
     optimizer: Optimizer = Field(default_factory=Optimizer)
+    scheduler: Constant | Step | Cosine | Plateau = Field(
+        default_factory=Constant, discriminator="name"
+    )
+    checkpoint: Checkpoint = Field(default_factory=Checkpoint)
     loss: Loss = Field(default_factory=Loss)
 
     @model_validator(mode="after")
     def resolve_training(self):
         if self.augmentation.noise_max is None:
             self.augmentation.noise_max = 0.01 if self.data.datasets else 0.0
+        if self.augmentation.noise_min > self.augmentation.noise_max:
+            raise ValueError("noise_min cannot exceed noise_max")
+        if self.checkpoint.resume_from and self.model.init_checkpoint:
+            raise ValueError("resume_from and init_checkpoint are mutually exclusive")
+        if (
+            isinstance(self.scheduler, Cosine)
+            and self.scheduler.eta_min > self.optimizer.lr
+        ):
+            raise ValueError("eta_min cannot exceed lr")
+        if (
+            isinstance(self.scheduler, Plateau)
+            and self.scheduler.min_lr > self.optimizer.lr
+        ):
+            raise ValueError("min_lr cannot exceed lr")
+        if self.runtime.precision() == "fp16" and not self.runtime.device.startswith(
+            "cuda"
+        ):
+            raise ValueError("fp16 requires a CUDA device")
         patch = self.preprocessing.patch_size
         for op in self.degradation.train_operators():
             if patch and (patch % op.sx or patch % op.sy):
@@ -202,6 +351,18 @@ class ExperimentConfig(Section):
                     f"patch_size {patch} must align with training scale [{op.sx}, {op.sy}]"
                 )
         return self
+
+    def optimization(self) -> Optimization:
+        schedule = self.scheduler.model_dump()
+        if isinstance(self.scheduler, Cosine):
+            schedule["T_max"] = schedule.pop("t_max")
+        return Optimization(
+            optimizer=self.optimizer.spec(),
+            scheduler=schedule,
+            precision=self.runtime.precision(),
+            gradient_clip=self.training.gradient_clip,
+            deterministic=self.runtime.deterministic,
+        )
 
     def train_config(self) -> TrainConfig:
         return TrainConfig(
@@ -214,6 +375,9 @@ class ExperimentConfig(Section):
             auxiliary=self.loss.auxiliary,
             dual_only=self.training.tasks == ["xy"],
             noise_max=self.augmentation.noise_max,
+            noise_min=self.augmentation.noise_min,
+            noise_probability=self.augmentation.noise_probability,
+            random_cutoff=tuple(self.degradation.random_cutoff or ()),
             train_scales=tuple(self.degradation.random_scales),
             swap_axes=self.degradation.swap_axes,
         )

@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from ..operators import Sampling
+from ..operators import Sampling, frequency_limit
 
 
 def kspace_shape(shape, dtype) -> tuple[int, int, int, int]:
@@ -98,4 +98,13 @@ def truncate(kspace: Tensor, op: Sampling) -> Tensor:
     rows, cols = h // op.sy, w // op.sx
     y, x = h // 2 - rows // 2, w // 2 - cols // 2
     cropped = kspace[..., y : y + rows, x : x + cols]
+    if op.cutoff != 1:
+        # Preserve the LR matrix and FOV. Only narrow the acquired band on sampled axes.
+        def passband(n, step):
+            k = torch.arange(n, device=kspace.device) - n // 2
+            if step == 1:
+                return torch.ones_like(k, dtype=torch.bool)
+            return k.abs() < frequency_limit(n, op.cutoff)
+
+        cropped = cropped * (passband(rows, op.sy)[:, None] & passband(cols, op.sx))
     return rss(cropped) / (op.sx * op.sy) ** 0.5
