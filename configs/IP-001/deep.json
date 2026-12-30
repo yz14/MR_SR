@@ -1,0 +1,21 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "baseline.json",
+  "experiment": {
+    "name": "deep",
+    "description": "在 standard 上增加模块激活、实际参数更新、固定样本梯度冲突与验证深度探针。"
+  },
+  "debug": {
+    "health": { "enabled": true },
+    "prediction_preview": { "enabled": true },
+    "model_probes": { "enabled": true },
+    "train_eval": { "enabled": true },
+    "evaluation": { "baseline": true, "per_patient": true },
+    "augmentation_stats": { "enabled": true },
+    "lineage": { "enabled": true, "snapshot_source": true },
+    "activations": { "enabled": true },
+    "module_updates": { "enabled": true },
+    "gradient_conflict": { "enabled": true },
+    "deep_probes": { "enabled": true }
+  }
+}

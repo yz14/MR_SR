@@ -232,6 +232,36 @@ class ModelProbes(Section):
     )
 
 
+class ModuleSampling(Section):
+    enabled: bool = Field(False, description="在真实训练步上采集模块统计")
+    interval_steps: PositiveInt = Field(100, description="每轮首步和每 N 步采集")
+    modules: list[Text] = Field(
+        default_factory=lambda: ["*"],
+        min_length=1,
+        description="匹配 named_modules 的完整路径，支持 * 和 ? 通配符",
+    )
+
+
+class Activations(ModuleSampling):
+    samples: int = Field(1, ge=1, le=64, description="每次前向统计前 N 层切片的特征")
+
+
+class GradientConflict(Section):
+    enabled: bool = Field(
+        False, description="固定训练样本，在独立 CPU FP32 副本上比较梯度"
+    )
+    interval_epochs: PositiveInt = Field(5, description="正式训练首轮、每 N 轮和末轮")
+    interval_steps: PositiveInt = Field(25, description="过拟合首步、每 N 步和末步")
+    samples: int = Field(1, ge=1, le=64, description="首例训练序列最多取中央 N 层")
+    include_components: bool = Field(True, description="另比较各分量监督之间的梯度方向")
+
+
+class DeepProbes(ModelProbes):
+    oracle_block: int = Field(
+        8, ge=1, le=1024, description="验证时用真值择优两条角带路径的方块边长（像素）"
+    )
+
+
 class TrainEval(Section):
     enabled: bool = Field(
         False, description="轮末按正式验证条件评估固定训练患者，仅用于诊断"
@@ -289,6 +319,10 @@ class Debug(Section):
     health: Health = Field(default_factory=Health)
     prediction_preview: PredictionPreview = Field(default_factory=PredictionPreview)
     model_probes: ModelProbes = Field(default_factory=ModelProbes)
+    activations: Activations = Field(default_factory=Activations)
+    module_updates: ModuleSampling = Field(default_factory=ModuleSampling)
+    gradient_conflict: GradientConflict = Field(default_factory=GradientConflict)
+    deep_probes: DeepProbes = Field(default_factory=DeepProbes)
     train_eval: TrainEval = Field(default_factory=TrainEval)
     evaluation: EvaluationLog = Field(default_factory=EvaluationLog)
     augmentation_stats: AugmentationStats = Field(default_factory=AugmentationStats)
@@ -470,6 +504,7 @@ class ExperimentConfig(Section):
             self.degradation.swap_axes = False
             self.preprocessing.degradation_device = "cpu"
             self.debug.model_probes.enabled = False
+            self.debug.deep_probes.enabled = False
             self.debug.train_eval.enabled = False
             self.debug.evaluation = EvaluationLog()
             self.debug.augmentation_stats.enabled = False

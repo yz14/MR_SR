@@ -18,6 +18,10 @@
     "augmentation_stats": { "enabled": true },
     "lineage": { "enabled": true },
     "model_probes": { "enabled": true, "interval_epochs": 1, "samples": 3 },
+    "activations": { "enabled": true, "interval_steps": 1 },
+    "module_updates": { "enabled": true, "interval_steps": 1 },
+    "gradient_conflict": { "enabled": true, "interval_epochs": 1 },
+    "deep_probes": { "enabled": true, "interval_epochs": 1, "samples": 3 },
     "health": { "enabled": true, "interval_steps": 1, "update_interval_steps": 1 },
     "prediction_preview": { "enabled": true, "train_samples": 6, "val_samples": 3 }
   }

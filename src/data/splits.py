@@ -94,6 +94,8 @@ def build_ixi_splits(
         if not mod_dir.exists():
             continue
         for fpath in sorted(mod_dir.rglob("*.nii.gz")):
+            if fpath.name.startswith("._"):
+                continue
             m = pattern.match(fpath.name)
             if m:
                 sid, site, file_mod = m.group(1), m.group(2), m.group(3)
@@ -150,6 +152,8 @@ def build_m4raw_splits(data_root: Path) -> list[SplitRecord]:
         if not sub_dir.exists():
             continue
         for fpath in sorted(sub_dir.rglob("*.h5")):
+            if fpath.name.startswith("._"):
+                continue
             m = fname_re.match(fpath.name)
             if m:
                 sid, modality = m.group(1), m.group(2)
@@ -188,7 +192,11 @@ def build_oasis1_splits(
     subj_files: list[tuple[str, Path]] = []
     for fpath in sorted(oasis_dir.rglob("*.img")):
         lower = fpath.as_posix().lower()
-        if "/processed/mprage/subj_111/" not in lower:
+        if (
+            "/processed/mprage/subj_111/" not in lower
+            or not lower.endswith("_sbj_111.img")
+            or fpath.name.startswith("._")
+        ):
             continue
         m = re.search(r"(OAS1_\d+)", fpath.name)
         sid = m.group(1) if m else fpath.stem

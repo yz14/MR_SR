@@ -20,6 +20,7 @@ from .optimization import Optimization, UpdatePolicy
 if TYPE_CHECKING:
     from .diagnostics.augmentation import AugmentationMonitor
     from .diagnostics.health import HealthMonitor
+    from .diagnostics.modules import ActivationTrace, ModuleDiagnostics
 
 
 @dataclass(frozen=True)
@@ -101,8 +102,12 @@ def loss(
     auxiliary: float,
     op: Sampling,
     details: dict | None = None,
+    *,
+    objectives: dict | None = None,
 ) -> Tensor:
     primary = F.l1_loss(pred.image, ref)
+    if objectives is not None:
+        objectives["rec"] = primary
     if details is not None:
         details["rec"] = primary.detach()
     if target is None or not auxiliary:
@@ -120,10 +125,14 @@ def loss(
     if not terms:
         return primary
     mean = torch.stack(list(terms.values())).mean()
+    weighted = auxiliary * mean
+    if objectives is not None:
+        # Only the isolated diagnostic replica requests differentiable objectives.
+        objectives.update(aux=weighted, **terms)
     if details is not None:
         details.update((k, x.detach()) for k, x in terms.items())
         details["aux"] = mean.detach()
-    return primary + auxiliary * mean
+    return primary + weighted
 
 
 def crop_window(
@@ -149,6 +158,7 @@ def batch_loss(
     auxiliary: float,
     capture: Callable[[Tensor, Tensor], None] | None = None,
     health: "HealthMonitor | None" = None,
+    activations: "ActivationTrace | None" = None,
 ) -> Tensor:
     # Degradation, scaling, lifting and reference bands all use the entire FOV.
     y, x = window
@@ -156,7 +166,9 @@ def batch_loss(
     reference = ref[..., y, x]
     if capture is not None:
         capture(base, reference)
-    prediction = model(base, op, spacing)
+    prediction = (
+        activations.forward(model, base, op, spacing) if activations else model(base, op, spacing)
+    )
     target = None
     if auxiliary and prediction.u is not None:
         target = Bands(*(band[..., y, x] for band in op.bands(ref)))
@@ -186,6 +198,8 @@ def train_epoch(
     health: "HealthMonitor | None" = None,
     samples: PairSampler | None = None,
     augmentation: "AugmentationMonitor | None" = None,
+    modules: "ModuleDiagnostics | None" = None,
+    epoch: int = 1,
 ) -> dict:
     """One optimizer step includes x-only, y-only and xy for the same reference(s)."""
     device = next(model.parameters()).device
@@ -229,6 +243,7 @@ def train_epoch(
             reference = images[rows]
             if health is not None:
                 health.begin_step(steps + 1)
+            activations, updates = modules.begin_step(epoch, steps + 1) if modules else (None, None)
             for obs in observations:
                 capture = None
                 if samplers:
@@ -265,12 +280,17 @@ def train_epoch(
                         config.auxiliary if volume.kspace is None else 0.0,
                         capture,
                         health,
+                        activations,
                     ) / len(operators)
                 if not torch.isfinite(value):
                     raise FloatingPointError("Non-finite reconstruction loss")
                 update.backward(value)
                 total += value.item() * len(batch)
-            if health is None:
+            if activations is not None:
+                activations.finish()
+            if updates is not None:
+                update.step(model, optimizer, health, updates)
+            elif health is None:
                 update.step(model, optimizer)
             else:
                 update.step(model, optimizer, health)

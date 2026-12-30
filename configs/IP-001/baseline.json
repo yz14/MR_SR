@@ -113,6 +113,30 @@
       "interval_epochs": 5,
       "samples": 6
     },
+    "activations": {
+      "enabled": false,
+      "interval_steps": 100,
+      "modules": ["*"],
+      "samples": 1
+    },
+    "module_updates": {
+      "enabled": false,
+      "interval_steps": 100,
+      "modules": ["*"]
+    },
+    "gradient_conflict": {
+      "enabled": false,
+      "interval_epochs": 5,
+      "interval_steps": 25,
+      "samples": 1,
+      "include_components": true
+    },
+    "deep_probes": {
+      "enabled": false,
+      "interval_epochs": 5,
+      "samples": 6,
+      "oracle_block": 8
+    },
     "train_eval": {
       "enabled": false,
       "patients": 4,

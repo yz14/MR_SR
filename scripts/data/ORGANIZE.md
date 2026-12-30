@@ -26,6 +26,36 @@ kspace/sub002_T2.h5      sub002
 
 `meta.json` 保存模态、受试者数、标签及 K 空间标志，`cases` 中按主干保存具体网格和转换信息。NIfTI 记录 X、Y、Z 形状及间距。复数 H5 读取 `kspace`，可选的 ISMRMRD 头中若有匹配矩阵的视野则提取面内间距。复数 NPY 与 H5 均按中心化频谱读取，支持 `[H,W]`、`[S,H,W]` 或 `[S,C,H,W]`。单层多线圈需保留首维 1。缺少几何信息时使用单位网格。训练张量为 `[S,1,H,W]`，如有分割，可从 `Volume.segmentation` 取得相应层。
 
+## 直接规整公开数据
+
+服务器上的原始文件已解压到 `data/raw/` 时，可从项目根目录运行。使用项目的 Python 环境即可，规整过程在 CPU 上完成。默认从脚本所在项目解析输入和输出路径。
+
+```bash
+cd ~/projects/yzhen/MR_SR
+python scripts/data/prepare_public.py --dry-run
+python scripts/data/prepare_public.py
+```
+
+第二条命令依次处理 IXI、M4Raw 和 OASIS-1。如果希望逐个运行，可以改用以下三个入口，或给统一入口加 `--datasets ixi m4raw` 选择子集。
+
+```bash
+python scripts/data/prepare_ixi.py
+python scripts/data/prepare_m4raw.py
+python scripts/data/prepare_oasis1.py
+```
+
+| 输入约定（相对 `data/raw/`） | 写入目录 | 划分规则 |
+|---|---|---|
+| `ixi/{T1,T2,PD}/` 下的 `.nii.gz` | `datasets/IXI/imgs/` | 同一受试者的各模态同组。沿用旧建表脚本，优先按医院分层，目标 70% / 15% / 15%，默认种子 42 |
+| `m4raw/multicoil_{train,val,test}/` 下的 `.h5` | `datasets/M4Raw/kspace/` | 沿用来源目录分组，保留原始复数文件。同一受试者跨组时报错 |
+| `oasis1/**/PROCESSED/MPRAGE/SUBJ_111/*_sbj_111.img` 和同名 `.hdr` | `datasets/OASIS-1/imgs/` | 将平均 T1 转为 `.nii.gz`，按 OAS1 受试者 ID 合并多次检查的分组。默认仅作外部测试，写入 `test.txt` 并保留 `source_split=ood_test` |
+
+- 每个数据集同时生成 `meta.json` 和 `splits/{train,valid,test}.txt`。OASIS-1 默认训练与验证清单为空。需要独立三分实验时，使用 `--oasis1-split-mode train_val_test --datasets-root datasets_alternative`，与外部测试版分开。
+- `--dry-run`（也可写 `--check`）只读扫描文件名、已有分组及 OASIS 配对，显示受试者数、序列数、模态和源文件大小。它不解压、不读全量像素，不能证明下载完整。缺模态或分组时会提示。若 M4Raw 只有 ZIP，先解压出上述目录。所选数据集无可用文件或分组冲突时，统一命令在写入前停止。
+- `--data-root` 指向包含三个小写目录的父目录，`--datasets-root` 可指向其他数据盘。IXI 与 M4Raw 复制文件，OASIS-1 转换并压缩图像，原始文件保留。留足副本磁盘空间。`--workers` 控制单个数据集内的并行文件数，默认 2。
+- 每次导入将本次划分 CSV 和 JSON 报告写入 `runs/organize/public_<时间戳>/`，可通过 `--report-root` 更改父目录。JSON 的 `issues[].row` 对应同次 CSV 行号，表头为第 1 行。失败时返回非零退出码，修复后重跑即可。完成后调用训练的数据集读取器核对清单、资源配对和分组。多个数据集还会联合检查。
+- 已登记项会跳过，追加数据时保留已有受试者的分组。同一路径下替换源文件时请用新的输出根目录。不要同时向同一个数据集写入。直接规整入口不会读取或改写旧的 `data/splits/*.csv`，需要保留自定义 CSV 划分时请用下一节的导入命令。
+
 ## 从已划分的 CSV 导入
 
 ```powershell

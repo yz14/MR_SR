@@ -195,10 +195,13 @@ class RunLineage:
             else {
                 "health": "debug/health/epochs.csv",
                 "probes": "debug/probes/summary.csv",
+                "deep_probes": "debug/deep_probes/summary.csv",
                 "evaluation": "debug/evaluation/summary.csv",
                 "augmentation": "debug/augmentation/epochs.csv",
             }
         )
+        for name in ("activations", "module_updates", "gradient_conflict"):
+            tables[name] = f"debug/{name}/summary.csv"
         root = self.run / "debug" / "history"
         root.mkdir(parents=True, exist_ok=True)
         for name, relative in tables.items():

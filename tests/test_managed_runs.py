@@ -51,6 +51,16 @@ def test_shipped_examples_and_schema():
     assert base.optimization().scheduler == {"name": "none"}
     assert base.train_config() == TrainConfig(patch=64, noise_max=0.01)
     standard = load_config(root / "IP-001/standard.json").settings
+    deep = load_config(root / "IP-001/deep.json").settings
+    assert deep.train_config() == base.train_config()
+    assert deep.optimization() == base.optimization()
+    for key, value in standard.debug.model_dump().items():
+        if key not in ("activations", "module_updates", "gradient_conflict", "deep_probes"):
+            assert deep.debug.model_dump()[key] == value
+    for key in ("activations", "module_updates", "gradient_conflict", "deep_probes"):
+        assert not getattr(standard.debug, key).enabled
+        assert raw["debug"][key] == getattr(base.debug, key).model_dump()
+        assert getattr(deep.debug, key).enabled
     assert standard.train_config() == base.train_config()
     assert standard.optimization() == base.optimization()
     assert standard.model == base.model and standard.checkpoint == base.checkpoint

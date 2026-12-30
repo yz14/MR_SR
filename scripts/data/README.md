@@ -1,5 +1,7 @@
 # MRI 面内超分数据划分与 K-space 退化管线
 
+**要从下载目录直接生成训练用的 `datasets/`**，请先看[公开数据规整](ORGANIZE.md#直接规整公开数据)。运行 `python scripts/data/prepare_public.py --dry-run` 核对数量，去掉 `--dry-run` 开始导入。下文保留独立建表及旧版退化验证用法。
+
 ## 目录归类
 
 ```text

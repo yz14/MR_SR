@@ -12,6 +12,14 @@ def read_image(path: Path):
     # nib.load converts Windows extended paths to POSIX separators, breaking long paths.
     if str(path).startswith("\\\\?\\") and path.name.endswith(".nii.gz"):
         return nib.Nifti1Image.from_file_map({"image": nib.FileHolder(filename=str(path))})
+    if str(path).startswith("\\\\?\\") and path.name.lower().endswith("_sbj_111.img"):
+        # Match nib.load's reader for OASIS-1 Analyze pairs, including an optional .mat.
+        return nib.Spm2AnalyzeImage.from_file_map(
+            {
+                kind: nib.FileHolder(filename=str(path.with_suffix(ext)))
+                for kind, ext in nib.Spm2AnalyzeImage.files_types
+            }
+        )
     return nib.load(path)
 
 
@@ -131,7 +139,11 @@ def convert_image(source: Path, dest: Path) -> dict:
         image = read_image(source)
         if len(image.shape) == 4 and image.shape[3] == 1:
             image = nib.funcs.squeeze_image(image)
-        nib.save(nib.Nifti1Image.from_image(image), dest)
+        output = nib.Nifti1Image.from_image(image)
+        if str(dest).startswith("\\\\?\\") and dest.name.endswith(".nii.gz"):
+            output.to_file_map({"image": nib.FileHolder(filename=str(dest))})
+        else:
+            nib.save(output, dest)
     return {**info, **grid_info(read_image(dest))}
 
 

@@ -7,6 +7,8 @@
 | 任务 | 入口与约束 |
 | --- | --- |
 | 下载、预览公开样本 | `scripts/download/run_download.py::main` 和 `scripts/download/inspect_samples.py::main`。详见同目录 README |
+| 上传代码、下载训练结果 | [服务器同步](../../README.md#与-gpu-服务器同步)用根目录 `upload_code.py` 和 `download_results.py`。`scripts/server_transfer.py` 两端共用目录边界、文件筛选、摘要和暂存逻辑，经 OpenSSH 别名 `gpu` 连接。上传白名单与结果下载隔离，测试用本地子进程模拟服务器，见 `tests/test_server_transfer.py` |
+| 服务器公开数据一键规整 | [操作说明](../../scripts/data/ORGANIZE.md#直接规整公开数据)。`scripts/data/prepare_{ixi,m4raw,oasis1}.py` 共用 `prepare_public.py::main`，`src/data/public.py::plan_dataset` 按原始目录建表并核对分组，`import_plan` 调用 `import_csv` 和 `read_datasets`。报告与本次 CSV 在 `runs/organize/public_<时间戳>/`。见 `tests/test_public_preparation.py` |
 | 建表与旧版数据集 | `scripts/data/build_splits.py`、`scripts/data/audit_private_mr.py` 和 `src/data/splits.py::SplitRecord`。旧版幅度及复数截频在 `src/data/degradation.py` |
 | 数据规整和更新清单 | [入库说明](../../scripts/data/ORGANIZE.md)及 `scripts/data/organize.py::main`。CSV 导入与手工追加分别看 `src/data/ingest.py::import_csv` 和 `index_folder`。DICOM 坐标、标签放回看 `src/data/conversion.py` |
 | 同名配对和混合数据集 | `src/data/catalog.py::inventory`、`read_lists`、`assignments`、`publish`。实验用 `src/data/volumes.py::read_datasets`，旧 CSV 用 `read_manifest`，先检查患者分组 |
@@ -18,6 +20,7 @@
 | 真实增强分布 | `src/diagnostics/augmentation.py::AugmentationMonitor` 从 `train_epoch` 的实际观测和 `batch_loss` 的输入回调汇总，按任务记录强度、噪声与质量，共享裁块只写一次。见 `tests/test_augmentation_stats.py` |
 | 续训溯源与跨运行历史 | `src/management/lineage.py::RunLineage` 由 `runner` 创建，在训练轮末或过拟合的留档步记录摘要，截断分支后联接可验证的父历史。配置、诊断和源码归档均独立于训练状态。见 `tests/test_lineage.py` 和[模块说明](modules/training-diagnostics.md) |
 | 验证模型探针 | [指标说明](../../configs/README.md#模型探针)。`src/diagnostics/probes.py::ValidationProbes` 复用 `predict` 原始输出和 `predictions.py::ValidationReservoir`，在隔离随机环境中对 CPU 副本调用 `measure`。按注册名用 `register_probe` 扩展，见 `tests/test_model_probes.py` |
+| 激活、模块参数更新、梯度冲突与深度探针 | [配置和记录](../../configs/README.md#模块与梯度深度诊断)及[模块说明](modules/training-diagnostics.md)。`diagnostics/modules.py::ModuleDiagnostics` 观测训练前向和优化器执行，`conflict.py::GradientConflicts` 在 CPU 副本上求导，`probes.py::ProbeSuite` 将验证输出交给 `deep.py::measure_deep`。测试见 `test_module_diagnostics.py` 和 `test_deep_probes.py` |
 | 小样本过拟合 | [运行说明](../../configs/README.md#固定小样本过拟合)。`experiment.mode=overfit` 在 `management/preflight.py::resolve_cases` 只选训练序列，由 `runner.py` 分流到 `src/diagnostics/overfit.py::run_overfit`。固定样本按切片和任务加权，复用原损失和优化策略。快照按模式隔离，训练集损失不进入验证选模和实验表，见 `tests/test_overfit.py` |
 | 轮末预测与固定样本 | `src/input_preview.py::PairSampler` 采集实际训练对，`src/evaluation.py::predict` 提供验证预测回调。`src/diagnostics/predictions.py::PredictionMonitor` 以独立随机流选样、恢复本地固定样本、隔离额外前向。`gallery.py` 导出离线页面和拼图。诊断设置与影像不进入快照签名，训练、续训及 AMP 一致性测试见 `tests/test_training_debug.py` |
 | 调整投影、倍率、截频或采样起点 | `src/operators.py::Sampling`，参数顺序为 x、y，张量末两维为 y、x。图像与自定义复数频带共用 `frequency_limit`。评测从权重继承固定截止比例 |

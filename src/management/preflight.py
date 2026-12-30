@@ -9,6 +9,7 @@ from ..checkpoints import TrainingState
 from ..config import ExperimentConfig
 from ..data.online import observe
 from ..data.volumes import Case, load_volume, read_datasets, read_manifest, select
+from ..diagnostics.modules import selected_modules
 from ..experiment import prepare_training
 from ..operators import Sampling
 from ..training import batch_loss, tasks
@@ -110,6 +111,7 @@ def check_training(cfg: ExperimentConfig, cases: list[Case]) -> None:
         model, rng, info, cfg.optimization(), cfg.checkpoint.policy(), train, val
     )
     operators = cfg.degradation.train_operators()
+    selected_modules(model, cfg.debug)
     _check_grids(train, operators, cfg)
     _check_grids(val, [op], cfg)
     # Use a small, aligned synthetic field even when the config requests full slices.

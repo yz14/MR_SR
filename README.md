@@ -6,6 +6,8 @@
 
 ## 用一个配置启动实验
 
+首次使用已下载的 IXI、M4Raw 和 OASIS-1，可运行 `python scripts/data/prepare_public.py --dry-run` 预览数量与分组，去掉 `--dry-run` 依次生成三个标准目录。单独处理一个数据集见[服务器公开数据规整](scripts/data/ORGANIZE.md#直接规整公开数据)。
+
 从仓库根目录运行。以下两条命令分别检查 [IP-001 完整配置](configs/IP-001/baseline.json) 和运行 [单层小模型测试](configs/smoke/ip001.json)，需要已规整的 IXI T1 训练集和验证集。训练完整配置时去掉第一条命令的 `--check`。
 
 ```powershell
@@ -21,7 +23,37 @@ python main.py --config configs/smoke/ip001.json
 
 需要同时比较训练集、验证集和输入底图时，运行 `python main.py --config configs/IP-001/standard.json`。该配置继承完整基线，保持训练参数和选模方式。先看 `debug/evaluation/summary.csv` 的患者平均指标，再对照 `debug/augmentation/epochs.csv` 的实际增强分布。续训关联见 `lineage.json`。小模型 `training_debug.json` 也可体验这些功能。详见[同口径评估与患者记录](configs/README.md#同口径评估与患者记录)。
 
+要定位哪些层没有更新、哪些损失梯度方向相反、误差集中在哪个频带，运行 `python main.py --config configs/IP-001/deep.json`。该配置包含常规诊断，并增加[模块与梯度深度诊断](configs/README.md#模块与梯度深度诊断)。额外梯度计算在独立 CPU 副本上进行。需要快速验证时用 `configs/smoke/training_debug.json`。
+
 要检查模型能否学会固定的训练样本，运行 `python main.py --config configs/smoke/overfit.json`。查看 `overfit/summary.json` 中的损失降幅和相对底图的 MAE 改善，再打开 `overfit/predictions/index.html` 比较第 0 步与第 250 步。该模式仅使用训练影像，结果与正式验证和实验汇总隔离。详见[固定小样本过拟合](configs/README.md#固定小样本过拟合)。
+
+## 与 GPU 服务器同步
+
+在本地项目根目录运行 [upload_code.py](upload_code.py) 和 [download_results.py](download_results.py)。两个脚本使用系统的 `ssh gpu`，沿用本机 SSH 配置中的跳板机和密钥。服务器项目目录为 `/home/sdyfy/projects/yzhen/MR_SR`。连接常量在 [scripts/server_transfer.py](scripts/server_transfer.py) 顶部。两端只需 Python 3.10 及以上的标准库，服务器使用 `python3`。首次连接前请确认 `ssh gpu` 可以免密登录，主机密钥已受信任。
+
+**首次上传代码和配置**。先看预览中的 `add` 和 `replace`，确认后执行第二条命令。以后只改 Python 时用第三条。
+
+```powershell
+python upload_code.py --configs --dry-run
+python upload_code.py --configs
+python upload_code.py
+```
+
+- 读取本地工作区，包括未提交的新源码。默认只上传 `main.py`、`src/**/*.py` 和 `scripts/**/*.py`，保留 `src/data/` 和 `scripts/data/` 中的数据处理源码。两个本地入口及传输助手不写入服务器。根目录的 `data/`、`datasets/`、`runs/`、`docs/`、`tests/`、依赖清单、权重和结果表均不上传。
+- `--configs` 额外同步 `configs/` 下的实验 JSON 和 `experiment.schema.json`，会替换服务器上内容不同的同名配置。只在服务器维护的配置请使用单独的文件名。远端独有文件不会被删除，包括本地已删除或改名的旧脚本。
+- 上传先收齐并核对全部文件，再逐文件替换。传输中断时不会用半份文件替换旧代码。建议在启动新训练前同步，避免和加载代码的进程交错。同步不会安装依赖、修改设备配置或启动训练。
+
+**下载训练结果**。默认把服务器 `runs/` 的内容放到本地 `runs/from_gpu/`。用 `--dest` 指定其他接收目录。用 `--run` 选择相对于服务器 `runs/` 的子目录，支持实验组、方案和具体运行，下载时保留这段目录层级。
+
+```powershell
+python download_results.py --dest "D:\MR_SR_results" --dry-run
+python download_results.py --dest "D:\MR_SR_results"
+python download_results.py --dest "D:\MR_SR_results" --run IP-001/deep --skip-checkpoints
+```
+
+- 最后一条把结果放到 `D:\MR_SR_results\IP-001\deep\`，省略 `.pt`、`.pth`、`.ckpt`。默认包含检查点、CSV、TXT、日志、JSON、图片和 HTML。临时文件（`.tmp`、`.part`）、锁文件及符号链接跳过。训练输出在 `runs/previews/` 时，参数应以 `--run previews/` 开头。
+- 已有同名文件内容不同时，默认列出冲突并在写入前退出。确认要更新本地副本后追加 `--overwrite`。不会删除本地独有文件，也不会改动服务器结果。正在训练时结果可能继续变化，建议在本轮写完后重跑。
+- 双向按 SHA-256 比较并校验文件，内容相同则跳过。两端 `--dry-run` 仅比较清单及摘要。大目录扫描需要读文件，建议优先指定 `--run`。下载中断后重跑会保留已完成的文件，未完成的文件从头传输。下载结果可能含影像，请保存在合适的本地目录。
 
 ## 在本机验证
 

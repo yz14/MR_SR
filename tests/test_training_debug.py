@@ -60,6 +60,10 @@ def test_exact_training_resume_and_fixed_images(tmp_path, base, device, precisio
         "augmentation_stats": {"enabled": True},
         "lineage": {"enabled": True},
         "model_probes": {"enabled": True, "interval_epochs": 1, "samples": 1},
+        "deep_probes": {"enabled": True, "interval_epochs": 1, "samples": 1},
+        "activations": {"enabled": True, "interval_steps": 1},
+        "module_updates": {"enabled": True, "interval_steps": 1},
+        "gradient_conflict": {"enabled": True, "interval_epochs": 1},
         "health": {"enabled": True, "interval_steps": 1},
         "prediction_preview": {"enabled": True, "train_samples": 6, "val_samples": 1},
     }
@@ -68,6 +72,14 @@ def test_exact_training_resume_and_fixed_images(tmp_path, base, device, precisio
     base["checkpoint"]["resume_from"] = str(run / "epoch_0001.pt")
     restarted = execute(load(tmp_path, base))
     same_training(run, restarted)
+    for folder in ("deep_probes", "activations", "module_updates", "gradient_conflict"):
+        for path in (run / "debug" / folder).glob("*.csv"):
+            segment = rows(restarted / "debug" / folder / path.name)
+            assert segment and segment == [r for r in rows(path) if r["epoch"] == "2"]
+        history = rows(restarted / "debug/history" / (folder + ".csv"))
+        assert [{k: v for k, v in r.items() if k != "run_id"} for r in history] == rows(
+            run / "debug" / folder / "summary.csv"
+        )
     for folder in ("evaluation", "augmentation"):
         for filename in (
             ("sequences.csv", "summary.csv")
@@ -195,6 +207,8 @@ def test_kspace_no_auxiliary_and_exact_preview(tmp_path, base):
         "evaluation": {"baseline": True, "per_patient": True},
         "augmentation_stats": {"enabled": True},
         "model_probes": {"enabled": True},
+        "deep_probes": {"enabled": True},
+        "gradient_conflict": {"enabled": True},
         "prediction_preview": {"enabled": True},
     }
     run = tmp_path / "kspace"
@@ -226,6 +240,15 @@ def test_kspace_no_auxiliary_and_exact_preview(tmp_path, base):
     assert read(root / "epoch_0001.json")["val"][0]["prediction_mae"] == expected
     (item,) = rows(run / "debug/probes/metrics.csv")
     assert item["source"] == "kspace" and item["corner_rms"] and item["xy_rmse"]
+    (deep,) = rows(run / "debug/deep_probes/metrics.csv")
+    assert deep["source"] == "kspace" and deep["residual_rms_ratio"]
+    assert not any(deep[k] for k in ("u_cosine", "oracle_rmse", "base_error_fraction"))
+    pairs = rows(run / "debug/gradient_conflict/pairs.csv")
+    assert len(pairs) == 3 and all(p["kind"] == "task" for p in pairs)
+    assert all(
+        r["objective"] == "total"
+        for r in rows(run / "debug/gradient_conflict/objectives.csv")
+    )
     for sample in rows(run / "debug/evaluation/sequences.csv"):
         assert sample["source"] == "kspace" and sample["base_mae"]
         assert sample["corner_rmse"] == sample["base_known_rmse"] == ""
@@ -406,6 +429,16 @@ def test_nonfinite_alert(tmp_path, kind):
         ("model_probes", {"enabled": "true"}),
         ("model_probes", {"samples": 0}),
         ("model_probes", {"samples": 65}),
+        ("activations", {"modules": []}),
+        ("activations", {"samples": 65}),
+        ("activations", {"interval_steps": 0}),
+        ("module_updates", {"modules": [" "]}),
+        ("module_updates", {"interval_steps": 0}),
+        ("gradient_conflict", {"samples": 0}),
+        ("gradient_conflict", {"interval_epochs": 0}),
+        ("gradient_conflict", {"include_components": "yes"}),
+        ("deep_probes", {"oracle_block": 0}),
+        ("deep_probes", {"samples": 65}),
         ("prediction_preview", {"train_samples": 65}),
         ("prediction_preview", {"enabled": True, "val_samples": 0, "train_samples": 0}),
         (

@@ -1,5 +1,44 @@
 {
   "$defs": {
+    "Activations": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "在真实训练步上采集模块统计",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "interval_steps": {
+          "default": 100,
+          "description": "每轮首步和每 N 步采集",
+          "exclusiveMinimum": 0,
+          "title": "Interval Steps",
+          "type": "integer"
+        },
+        "modules": {
+          "description": "匹配 named_modules 的完整路径，支持 * 和 ? 通配符",
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Modules",
+          "type": "array"
+        },
+        "samples": {
+          "default": 1,
+          "description": "每次前向统计前 N 层切片的特征",
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Samples",
+          "type": "integer"
+        }
+      },
+      "title": "Activations",
+      "type": "object"
+    },
     "Augmentation": {
       "additionalProperties": false,
       "properties": {
@@ -309,6 +348,18 @@
         "model_probes": {
           "$ref": "#/$defs/ModelProbes"
         },
+        "activations": {
+          "$ref": "#/$defs/Activations"
+        },
+        "module_updates": {
+          "$ref": "#/$defs/ModuleSampling"
+        },
+        "gradient_conflict": {
+          "$ref": "#/$defs/GradientConflict"
+        },
+        "deep_probes": {
+          "$ref": "#/$defs/DeepProbes"
+        },
         "train_eval": {
           "$ref": "#/$defs/TrainEval"
         },
@@ -323,6 +374,42 @@
         }
       },
       "title": "Debug",
+      "type": "object"
+    },
+    "DeepProbes": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "从正常验证前向中抽取固定整图，诊断模型分量与相对底图增益",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "interval_epochs": {
+          "default": 5,
+          "description": "第 1 轮、每 N 轮及最后一轮采集",
+          "exclusiveMinimum": 0,
+          "title": "Interval Epochs",
+          "type": "integer"
+        },
+        "samples": {
+          "default": 6,
+          "description": "最多保留的验证切片数，切片顺序与种子固定",
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Samples",
+          "type": "integer"
+        },
+        "oracle_block": {
+          "default": 8,
+          "description": "验证时用真值择优两条角带路径的方块边长（像素）",
+          "maximum": 1024,
+          "minimum": 1,
+          "title": "Oracle Block",
+          "type": "integer"
+        }
+      },
+      "title": "DeepProbes",
       "type": "object"
     },
     "Degradation": {
@@ -476,6 +563,47 @@
       "title": "Experiment",
       "type": "object"
     },
+    "GradientConflict": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "固定训练样本，在独立 CPU FP32 副本上比较梯度",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "interval_epochs": {
+          "default": 5,
+          "description": "正式训练首轮、每 N 轮和末轮",
+          "exclusiveMinimum": 0,
+          "title": "Interval Epochs",
+          "type": "integer"
+        },
+        "interval_steps": {
+          "default": 25,
+          "description": "过拟合首步、每 N 步和末步",
+          "exclusiveMinimum": 0,
+          "title": "Interval Steps",
+          "type": "integer"
+        },
+        "samples": {
+          "default": 1,
+          "description": "首例训练序列最多取中央 N 层",
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Samples",
+          "type": "integer"
+        },
+        "include_components": {
+          "default": true,
+          "description": "另比较各分量监督之间的梯度方向",
+          "title": "Include Components",
+          "type": "boolean"
+        }
+      },
+      "title": "GradientConflict",
+      "type": "object"
+    },
     "Health": {
       "additionalProperties": false,
       "properties": {
@@ -623,6 +751,37 @@
         }
       },
       "title": "ModelProbes",
+      "type": "object"
+    },
+    "ModuleSampling": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "在真实训练步上采集模块统计",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "interval_steps": {
+          "default": 100,
+          "description": "每轮首步和每 N 步采集",
+          "exclusiveMinimum": 0,
+          "title": "Interval Steps",
+          "type": "integer"
+        },
+        "modules": {
+          "description": "匹配 named_modules 的完整路径，支持 * 和 ? 通配符",
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Modules",
+          "type": "array"
+        }
+      },
+      "title": "ModuleSampling",
       "type": "object"
     },
     "Optimizer": {

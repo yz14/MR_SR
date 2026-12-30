@@ -12,6 +12,7 @@ from torch import nn
 
 from .checkpoints import CheckpointPolicy, TrainingState
 from .data.volumes import Case, select
+from .diagnostics import training_observers
 from .evaluation import evaluate, patient_key
 from .input_preview import InputPreview
 from .models import build_model
@@ -148,6 +149,10 @@ def fit(
         debug.health.enabled
         or debug.prediction_preview.enabled
         or debug.model_probes.enabled
+        or debug.deep_probes.enabled
+        or debug.activations.enabled
+        or debug.module_updates.enabled
+        or debug.gradient_conflict.enabled
         or paired
         or debug.augmentation_stats.enabled
         or debug.lineage.enabled
@@ -172,6 +177,7 @@ def fit(
     first_epoch = len(history) + 1
     health = predictions = probes = None
     evaluation = augmentation = None
+    modules = conflicts = None
     if paired:
         from .diagnostics.cohort import EvaluationMonitor
 
@@ -182,15 +188,16 @@ def fit(
         augmentation = AugmentationMonitor(output, debug.augmentation_stats)
     if debug is not None:
         preview_pairs = preview_pairs or debug.input_pairs
+        modules, conflicts = training_observers(output, model, debug, model_spec, train, op, config)
     if debug is not None and debug.health.enabled:
         from .diagnostics.health import HealthMonitor
 
         health = HealthMonitor(output, debug.health)
-    if debug is not None and debug.model_probes.enabled:
+    if debug is not None and (debug.model_probes.enabled or debug.deep_probes.enabled):
         from .diagnostics.predictions import isolated_rng
-        from .diagnostics.probes import ValidationProbes
+        from .diagnostics.probes import ProbeSuite
 
-        probes = ValidationProbes(output, model_spec["name"], config.seed, debug.model_probes)
+        probes = ProbeSuite(output, model_spec["name"], config.seed, debug)
     if debug is not None and debug.prediction_preview.enabled:
         from .diagnostics.predictions import PredictionMonitor
 
@@ -228,6 +235,8 @@ def fit(
             health,
             predictions.sampler if predictions else None,
             augmentation,
+            modules,
+            epoch,
         )
         if augmentation is not None:
             augmentation.finish_epoch()
@@ -253,6 +262,8 @@ def fit(
             predictions.finish(model)
         if evaluation is not None:
             evaluation.train_eval(epoch, model)
+        if conflicts is not None:
+            conflicts.sample(model, epoch, config.epochs)
         history.append(
             dict(epoch=epoch, **stats, val=dev["mean"], seconds=elapsed + perf_counter() - start)
         )

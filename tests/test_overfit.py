@@ -49,6 +49,10 @@ def test_only_fixed_train_samples_with_debug_and_resume(tmp_path, base):
         "evaluation": {"baseline": True, "per_patient": True},
         "health": {"enabled": True, "interval_steps": 1},
         "model_probes": {"enabled": True},
+        "deep_probes": {"enabled": True},
+        "activations": {"enabled": True, "interval_steps": 2},
+        "module_updates": {"enabled": True, "interval_steps": 2},
+        "gradient_conflict": {"enabled": True, "interval_steps": 2},
         "prediction_preview": {"enabled": True, "train_samples": 3, "fixed_samples": False},
     }
     run = execute(load(tmp_path, base))
@@ -62,6 +66,8 @@ def test_only_fixed_train_samples_with_debug_and_resume(tmp_path, base):
         and resolved["degradation"]["random_cutoff"] is None
     )
     assert not resolved["debug"]["model_probes"]["enabled"]
+    assert not resolved["debug"]["deep_probes"]["enabled"]
+    assert not (run / "debug/deep_probes").exists()
     assert not resolved["debug"]["train_eval"]["enabled"]
     assert not resolved["debug"]["augmentation_stats"]["enabled"]
     assert not any(resolved["debug"]["evaluation"].values())
@@ -101,6 +107,12 @@ def test_only_fixed_train_samples_with_debug_and_resume(tmp_path, base):
     base["checkpoint"]["resume_from"] = str(root / "epoch_0002.pt")
     resumed = execute(load(tmp_path, base)) / "overfit"
     same_training(root, resumed)
+    for name in ("activations", "module_updates", "gradient_conflict"):
+        summary_rows = rows(run / f"debug/{name}/summary.csv")
+        steps = ["1", "2", "4", "5"] if name == "gradient_conflict" else ["1", "2", "4"]
+        assert [r["step"] for r in summary_rows] == steps
+        assert rows(resumed.parent / f"debug/{name}/summary.csv") == summary_rows[2:]
+        assert [r["step"] for r in rows(resumed.parent / f"debug/history/{name}.csv")] == steps
     trace = read(resumed.parent / "lineage.json")
     assert trace["unit"] == "step" and trace["parent"]["linked"]
     assert [r["step"] for r in rows(resumed.parent / "debug/history/overfit.csv")] == [

@@ -1,6 +1,5 @@
 """Read-only, deterministic diagnostics for full-slice validation predictions."""
 
-import csv
 import math
 from collections import defaultdict
 from dataclasses import dataclass, fields
@@ -11,6 +10,7 @@ import torch
 from ..models.common import Prediction
 from ..operators import Sampling
 from .predictions import ValidationReservoir
+from .tables import append_rows
 
 
 @dataclass(frozen=True)
@@ -29,12 +29,18 @@ PROBES = {}
 
 def register_probe(*names):
     """Add a model-specific mapping Sample -> scalar metrics with stable column names."""
+    return register_diagnostic(PROBES, *names)
+
+
+def register_diagnostic(registry, *names):
+    """Bind model names to per-slice metrics for a single probe family."""
 
     def register(fn):
         for name in names:
-            if name in PROBES:
+            if name in registry:
                 raise ValueError(f"Duplicate diagnostic for {name}")
-            PROBES[name] = fn
+        for name in names:
+            registry[name] = fn
         return fn
 
     return register
@@ -118,19 +124,16 @@ def components(sample):
     return result
 
 
-def _append(path, rows):
-    with path.open("a", encoding="utf-8", newline="") as stream:
-        out = csv.DictWriter(stream, fieldnames=list(rows[0]))
-        if not stream.tell():
-            out.writeheader()
-        out.writerows(rows)
-
-
 class ValidationProbes:
     """Keep a bounded reservoir; selection is independent of batch size and epoch."""
 
+    folder = "probes"
+
+    def metrics(self, sample):
+        return measure(self.model_name, sample)
+
     def __init__(self, output, model_name, seed, options):
-        self.root = output / "debug" / "probes"
+        self.root = output / "debug" / self.folder
         self.root.mkdir(parents=True, exist_ok=True)
         self.model_name = model_name
         self.seed = seed
@@ -164,7 +167,7 @@ class ValidationProbes:
     def finish(self):
         rows, groups = [], defaultdict(list)
         for number, (case, layer, sample) in enumerate(self.reservoir.items, 1):
-            stats = measure(self.model_name, sample)
+            stats = self.metrics(sample)
             source = "kspace" if sample.raw else "image"
             groups[source].append(stats)
             rows.append(
@@ -193,9 +196,34 @@ class ValidationProbes:
                 summary[key] = fmean(values) if values else None
             summaries.append(summary)
             print(
-                f"Probe {source}: n={len(items)} base_rmse={summary['base_rmse']:.6g} "
+                f"{self.folder} {source}: n={len(items)} base_rmse={summary['base_rmse']:.6g} "
                 f"sr_rmse={summary['sr_rmse']:.6g}",
                 flush=True,
             )
-        _append(self.root / "metrics.csv", rows)
-        _append(self.root / "summary.csv", summaries)
+        append_rows(self.root / "metrics.csv", rows)
+        append_rows(self.root / "summary.csv", summaries)
+
+
+class ProbeSuite:
+    """Each plugin owns its sample copies and quota. All see one validation forward."""
+
+    def __init__(self, output, name, seed, debug):
+        self.probes = []
+        if debug.model_probes.enabled:
+            self.probes.append(ValidationProbes(output, name, seed, debug.model_probes))
+        if debug.deep_probes.enabled:
+            from .deep import DeepValidationProbes
+
+            self.probes.append(DeepValidationProbes(output, name, seed, debug.deep_probes))
+
+    def start(self, epoch, last):
+        self.active = [p for p in self.probes if p.start(epoch, last)]
+        return self if self.active else None
+
+    def capture(self, *args):
+        for probe in self.active:
+            probe.capture(*args)
+
+    def finish(self):
+        for probe in self.active:
+            probe.finish()

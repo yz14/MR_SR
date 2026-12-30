@@ -27,6 +27,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 |---|---|
 | [IP-001/baseline.json](IP-001/baseline.json) | 完整示例。IXI T1，F 双轴 ×2，原始面内尺寸，64 × 64 训练窗口，默认宽度 32、深度 4，CPU 运行 1 个 epoch |
 | [IP-001/standard.json](IP-001/standard.json) | 沿用完整基线的模型、训练预算和选模规则，打开训练健康、预测图、探针、Train Eval、底图对照、患者明细、增强统计和续训溯源。保留一份 Python 源码快照 |
+| [IP-001/deep.json](IP-001/deep.json) | 直接继承基线，开启 standard 的各项记录，并增加内部激活、模块更新、梯度冲突和验证深度探针。适合排查训练瓶颈 |
 | [IP-001/no_auxiliary.json](IP-001/no_auxiliary.json) | 沿用基准设置，关闭分量辅助损失 |
 | [IP-001/no_noise.json](IP-001/no_noise.json) | 沿用基准设置，关闭 LR 训练噪声 |
 | [IP-001/scale4.json](IP-001/scale4.json) | 固定双轴 ×4 |
@@ -34,7 +35,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 | [baselines/direct.json](baselines/direct.json) | 跨目录继承 IP-001 的数据和训练预算，换用 Direct 模型，仅监督最终图像 |
 | [smoke/ip001.json](smoke/ip001.json) | 每例仅取中央 1 层，训练块 16 × 16，宽度 4、深度 1 |
 | [smoke/input_preview.json](smoke/input_preview.json) | 在 IXI T1 上训练小模型 1 轮。每例取中央 3 层，整图输入，示例强制左右翻转，随机旋转、截频、加噪，输出 6 对图像到 `runs/previews` 下的独立目录 |
-| [smoke/training_debug.json](smoke/training_debug.json) | 在 IXI T1 上训练小模型 3 轮，开启健康监测、损失分解、输入核对、固定 Train / Val 样本、模型探针、逐轮快照、同口径评估、增强统计和续训溯源。用于验证诊断流程 |
+| [smoke/training_debug.json](smoke/training_debug.json) | 在 IXI T1 上训练小模型 3 轮，验证常规与深度诊断。当步采集模块数据，每轮输出固定预测、梯度对照、验证探针和续训快照 |
 | [smoke/overfit.json](smoke/overfit.json) | 单独用 IXI T1 的 1 个训练序列、中央 3 层和固定 64 × 64 窗口跑 250 步，检查 IP-001 是否能学会同一小组输入 |
 
 例如 `configs/IP-001/scale4.json` 只改变倍率及实验标识。
@@ -143,6 +144,42 @@ python main.py --config configs/smoke/input_preview.json
 | 接力和融合是否有用？ | `uv_rmse` 是底图 + u + v 的误差。分别加 c1、c2 得 `xy_rmse`、`yx_rmse`。等权再投影得 `equal_rmse`。实际输出相对 uv 和较好单路的改善分别是 `corner_improvement`、`fusion_improvement`。后者按逐层较好单路比较 |
 | 两路是否存在差异？ | `path_difference_rms` 衡量 c1 与 c2 的距离，`weight_mean`、`weight_std` 描述 c1 权重。等权版本应为 0.5 和 0。单路模型的缺失分支留空 |
 | 硬投影是否保持已知频带？ | `constraint_rms` 是对 SR − 底图施加已知子空间投影后的 RMS。线性 F 或 B 整图应接近 0。复数 K 空间经 RSS 合成后无对应线性真值，约束、真值分量和分量误差留空，仍可查看预测分量幅度和图像误差 |
+
+### 模块与梯度深度诊断
+
+四组开关互相独立，均不要求开启 `health`，在 `baseline.json` 和 `standard.json` 中默认关闭。可直接运行以下命令，也可只在自己的 JSON 中将需要的 `debug` 子项设为 `{"enabled": true}`。
+
+```powershell
+python main.py --config configs/IP-001/deep.json --check
+python main.py --config configs/IP-001/deep.json
+```
+
+在 VS Code 中先看各目录下的 `summary.csv`。再按轮次、步号或任务定位明细。激活和更新来自实际训练，梯度冲突来自固定训练样本，深度探针来自验证整图。三种来源不能逐行配对。
+
+| 想查什么 | 开关与明细（运行目录下） | 读取方法 |
+|---|---|---|
+| 共享网络哪次调用出现异常 | `debug.activations` → `debug/activations/metrics.csv` | 按 `task`、`branch` 和 `module` 比较 `rms`、`zero_fraction`、`constant_channels`。数值异常另写 `nonfinite.csv` |
+| 梯度是否转化为参数变化 | `debug.module_updates` → `debug/module_updates/metrics.csv` | 比较 `grad_norm` 与 `relative_update`。先检查 `amp_skipped`、`grad_missing` 和 `grad_zero` |
+| 哪些目标互相牵制 | `debug.gradient_conflict` → `debug/gradient_conflict/pairs.csv` | 对照 `cosine`、两侧梯度范数和 `objectives.csv` 中的损失值。只有一个目标时仅输出目标表和汇总 |
+| 继续优化角带或融合的空间有多大 | `debug.deep_probes` → `debug/deep_probes/metrics.csv` | 先查 `corner_error_fraction` 和 `corner_ceiling_db`，再对照两条接力路径的误差相关性及择优增益 |
+
+**实际训练步**。激活和更新分别按各自的 `interval_steps` 在每轮首步和每 N 步采集，默认 100。过拟合按绝对步号采集。两组的 `modules` 都是相对模型根节点的完整模块名列表，默认 `["*"]`。支持通配符。例如 IP-001 默认主干用 `["shared.0","shared.1","shared.5"]` 查入口卷积、第一个残差块和出口卷积。预检会检查每组是否至少命中一个可记录模块。
+
+- 激活对每次前向取批内前 `samples` 层，默认 1。IP-001 的 xy 任务按次序标记 `u / v / c1 / c2`，单路方案仅标实际调用。记录模块自身的输出，Restorer 返回值尚未经过外部投影。总体标准差和通道方差均按总体计算，通道方差沿批和空间维统计。输入 RMS 取首个张量参数，残差块的 `residual_to_input` 为 RMS(输出 − 输入) / RMS(输入)。只传回统计量，未保存特征图。
+- 更新以可训练参数为准，父模块包括子模块，行间有重叠，不能直接求和。`grad_norm` 为所有任务累积后、AMP 反缩放后、裁剪前的 L2 范数。`weight_norm` 为步前参数范数。`update_norm` 是真实步后与步前之差的 L2 范数，包含动量和权重衰减影响。`relative_update` 是后两者的比值（更新量 / 步前参数），AMP 跳步或步前范数为零时留空。采样步需要暂存选中的参数副本，可缩小模块范围。
+
+**梯度冲突**。第 1 轮、每 `interval_epochs` 轮（默认 5）和末轮，使用更新后的独立 CPU FP32 模型副本，在 eval 模式计算梯度。过拟合改为首步、每 `interval_steps` 步（默认 25）和末步。额外反向只在副本上执行，耗时计入本次运行。固定使用首个训练序列在 `central_slices` 范围内的中央 `samples` 层（默认 1），沿用整例 LR 尺度、整图升网格与分解，再取对齐中央块。无随机增强。训练强制旋转时保持该方向。随机倍率取列表首项，随机截止取区间中点，轴交换取原方向。表中 `sx/sy` 是 xy 网格。
+
+- `kind=task` 比较实际启用的 x、y、xy 总损失梯度。`kind=loss` 对比重建与带系数的辅助损失，`task=all` 先按训练权重合并各任务的梯度。`include_components=true` 再比较同一任务内各原始分量 L1 梯度。无辅助监督、单任务或缺少分支时，只生成可用对照。
+- 余弦只在两边都参与求导的参数张量上计算。负值表示该样本上方向相反，需要结合多轮趋势和范数判断。无共同参数、零范数或非有限值会在 `status` 标明原因，余弦留空。结果仅描述固定样本，不能直接代表在线增强批次。
+
+**验证深度探针**。独立设置 `interval_epochs`（默认 5）与 `samples`（默认 6），沿用普通探针的首轮、末轮及定期抽样规则。复用同一次验证前向，按来源对切片统计取均值。过拟合模式自动关闭。固定样本上的分析不进入选模和调度。
+
+- `residual_rms_ratio`、`residual_cosine` 和 `residual_correlation` 对照 SR − 底图与 HR − 底图，依次为幅度比、余弦和 Pearson 相关系数。IP-001 另对照 u、v、c1、c2 及融合角带与各自的真值。没有分量真值的 RSS 只保留图像级分析。
+- 对 F/B 整图将 SR − HR 的平方误差按已知、横向、纵向和角带正交分解。若某带占比为 q，单独消除该带误差的理论 PSNR 增益为 −10 log₁₀(1 − q) dB。总误差为零时占比及上限留空，q 为 1 时理论值为无穷大。
+- `path_error_correlation` 比较两路角带误差。`best_path_gain_db` 以实际融合为参照，正数表示逐层挑较好单路可以改善。`oracle_gain_db` 按 `oracle_block`（默认 8 像素）分块，用角带真值挑均方误差较小的一路，再重新投影并比较完整 SR。`oracle_c1_fraction` 按块计数，含边缘小块。该实验使用真值，只作融合潜力参考，不保证最优，也不用于推理。零范数、零误差导致无法计算的实测比值留空。
+
+启用 `debug.lineage` 后，四组摘要随已有诊断按快照边界合入 `debug/history/`。逐模块和逐切片明细仍保存于对应运行目录。
 
 ### 同口径评估与患者记录
 
@@ -307,3 +344,5 @@ python main.py --config configs/IP-001/resume.json
 复用 Restorer 的模型在 `src/models/__init__.py` 的 `MODELS` 注册后即可由配置选择，构造器需接收宽度、深度和主干关键字参数。需要其他参数时同步扩展 `src/config/settings.py` 中的模型参数类型与 `Model.spec()`，确保 `build_model` 和 `restore` 可由同一份参数重建网络。优化、精度和续训逻辑分别由 `src/optimization.py`、`src/checkpoints.py` 统一处理。配置定义或注册表变动后，从根目录运行 `python -m src.config.schema` 更新编辑器提示，再执行 `python -m pytest -q tests`。
 
 需要专属探针时，在 `src/diagnostics/probes.py` 中用 `@register_probe("模型注册名")` 注册一个接收 `Sample` 的函数。输入包含 CPU 底图、HR、预测分量副本、采样算子及原始 K 空间标记。返回列名固定的标量字典，以 `None` 标记不可用项，避免覆盖公共列。未注册专属探针的模型自动保留底图和最终输出比较。更新配置 Schema 后也要运行 `node docs/flow/build-catalog.cjs` 同步离线页面。
+
+深度指标用 `src/diagnostics/deep.py` 的 `@register_deep_probe("模型注册名")`，接收 `sample, block`，返回同样格式的标量字典。共享模块的调用次序已由通用观察器记录。需要显示分支名称时，按模型类在 `src/diagnostics/modules.py` 用 `@call_label.register` 扩展。梯度冲突沿用 `training.loss` 的可导目标，新增辅助损失时将对应标量一并暴露给 `objectives`。

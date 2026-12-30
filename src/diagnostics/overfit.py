@@ -2,96 +2,27 @@
 
 import csv
 import math
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
 import torch
 
 from ..checkpoints import TrainingState
-from ..data.online import Observation
-from ..data.volumes import intensity, load_volume
 from ..experiment import prepare_training, write_report
 from ..input_preview import InputPreview, PairSampler
-from ..operators import Bands, Sampling
+from ..operators import Bands
 from ..paths import local_path
-from ..training import loss, tasks
+from ..training import loss
+from . import training_observers
+from .fixed import fixed_batches
 from .gallery import write_gallery
 from .health import HealthMonitor
+from .modules import selected_modules
 from .predictions import isolated_inference, training_predictions
 from .probes import gain, psnr
 
 
-@dataclass
-class FixedBatch:
-    base: torch.Tensor
-    ref: torch.Tensor
-    targets: Bands | None
-    op: Sampling
-    spacing: tuple[float, float]
-
-
-def _window(shape, op, size):
-    h, w = shape
-    if not size:
-        return slice(None), slice(None)
-    if size > min(h, w) or size % op.sx or size % op.sy:
-        raise ValueError("overfit patch_size must fit and align with the fixed scale")
-    y = (h - size) // (2 * op.sy) * op.sy
-    x = (w - size) // (2 * op.sx) * op.sx
-    return slice(y, y + size), slice(x, x + size)
-
-
-def fixed_batches(cases, op, config, samplers=()):
-    """Freeze only selected CPU views. Lift and project before slicing the same window."""
-    operators = tasks(op, config.dual_only)
-    result = []
-    for i, case in enumerate(cases, 1):
-        if case.split != "train":
-            raise ValueError("Overfit is restricted to training sequences")
-        volume = load_volume(case, config.central)
-        raw = volume.kspace is not None
-        field = volume.images
-        y, x = _window(field.shape[-2:], op, config.patch)
-        for task in operators:
-            low = volume.observe(task)
-            scale = intensity(low)
-            ref = field / scale
-            base = task.lift(low / scale)[..., y, x].clone()
-            bands = None
-            if not raw and config.auxiliary:
-                bands = Bands(*(v[..., y, x].clone() for v in task.bands(ref)))
-            ref = ref[..., y, x].clone()
-            for sampler in samplers:
-                sampler.capture(
-                    base,
-                    ref,
-                    observation=Observation(task, low, scale, None),
-                    indices=torch.arange(len(field)),
-                    window=(y, x),
-                    source=i,
-                    offset=volume.metadata["slice_start"],
-                    spacing=volume.spacing,
-                    raw=raw,
-                    geometry=(),
-                    step=1,
-                    scale_mode="fixed",
-                    random_cutoff=False,
-                )
-            for start in range(0, len(field), config.batch_size):
-                sl = slice(start, start + config.batch_size)
-                result.append(
-                    FixedBatch(
-                        base[sl],
-                        ref[sl],
-                        Bands(*(v[sl] for v in bands)) if bands is not None else None,
-                        task,
-                        volume.spacing,
-                    )
-                )
-    return result
-
-
-def _pass(state, batches, aux, train, monitor=None, *, preflight=False):
+def _pass(state, batches, aux, train, monitor=None, *, preflight=False, activations=None):
     """Slice-weighted objective over the same finite set even with uneven microbatches."""
     device = state.update.device
     count = sum(len(b.ref) for b in batches)
@@ -106,7 +37,11 @@ def _pass(state, batches, aux, train, monitor=None, *, preflight=False):
         weight = len(ref) / count
         terms = {} if monitor and monitor.options.loss_breakdown else None
         with state.update.autocast() if train else torch.inference_mode():
-            pred = state.model(base, b.op, b.spacing)
+            pred = (
+                activations.forward(state.model, base, b.op, b.spacing)
+                if activations
+                else state.model(base, b.op, b.spacing)
+            )
             value = loss(pred, ref, targets, aux, b.op, terms)
         if monitor:
             monitor.observe(b.op, base, pred.image, ref, value, terms)
@@ -177,6 +112,7 @@ def run_overfit(cfg, cases, output: Path | None, *, trace=None):
     details["mode"] = "overfit"
     state = TrainingState.create(model, rng, details, cfg.optimization(), policy, train, [])
     if output is None:
+        selected_modules(model, debug)
         batches = fixed_batches(train, op, config)
         _pass(state, batches, config.auxiliary, True, preflight=True)
         gradients = [p.grad for p in model.parameters() if p.grad is not None]
@@ -205,6 +141,9 @@ def run_overfit(cfg, cases, output: Path | None, *, trace=None):
         samplers[0].publish(final=True)
     pairs = sampler.pairs if sampler else []
     monitor = HealthMonitor(output, debug.health) if debug.health.enabled else None
+    modules, conflicts = training_observers(
+        output, model, debug, cfg.model.spec(), train, op, config
+    )
     if monitor:
         monitor.begin_epoch(1)
     initial_step = len(state.history)
@@ -218,9 +157,14 @@ def run_overfit(cfg, cases, output: Path | None, *, trace=None):
         if monitor:
             monitor.begin_step(step)
         lr = state.optimizer.param_groups[0]["lr"]
-        result = _pass(state, batches, config.auxiliary, True, monitor)
+        activations, updates = modules.begin_step(1, step) if modules else (None, None)
+        result = _pass(state, batches, config.auxiliary, True, monitor, activations=activations)
+        if activations is not None:
+            activations.finish()
         train_sum += result["loss"]
-        state.update.step(model, state.optimizer, monitor)
+        state.update.step(model, state.optimizer, monitor, updates)
+        if conflicts is not None:
+            conflicts.sample(model, step, opts.steps, overfit=True)
         measured = _measure(state, batches, config.auxiliary)
         state.history.append(dict(epoch=step, loss=result["loss"], lr=lr, measured=measured))
         if state.best_report is None or measured["loss"] < state.best_report["loss"]:

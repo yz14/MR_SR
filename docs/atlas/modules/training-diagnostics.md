@@ -20,6 +20,14 @@
 - `Intensities` 对实际图像按像素数合并均值和总体方差，仅对分位数使用受限采样。序列结束释放采样张量，轮末按任务及数据来源汇总。
 - `src/data/volumes.py::Case.dataset_label` 区分清单中的数据集标签和规整数据的缓存字段。诊断用 `patient_key`，不得记录原始患者名或影像路径。
 
+## 模块和梯度
+
+- 四个开关及抽样频率见[深度诊断](../../../configs/README.md#模块与梯度深度诊断)。`configs/IP-001/deep.json` 直接继承完整基线，与 standard 并列。`diagnostics.training_observers` 供正式训练和过拟合共同调用。预检通过 `modules.selected_modules` 核对模块名。
+- `modules.py::ModuleDiagnostics.begin_step` 分别生成当步的激活和更新观察器。`ActivationTrace.forward` 仅在实际训练前向内短暂安装 hook，按任务、模块、调用次序统计，不保留特征或反向图。新模型可通过 `call_label.register` 注册分支名。
+- `optimization.py::UpdatePolicy.step` 先反缩放一次，再由 `ModuleUpdates.before_step` 取裁剪前梯度并复用健康监测的参数副本。优化器执行后、健康监测释放副本前计算参数差量，单独标记 AMP 跳步。父模块递归包含子模块。
+- `fixed.py::fixed_batches` 供过拟合和冲突分析共用，先算整例尺度，再截取固定切片与窗口。`conflict.py::GradientConflicts.sample` 在隔离随机流内按模型注册名创建 CPU FP32 副本，仅副本调用 `training.loss(objectives=...)` 提取可求导损失。任务间比较只统计两侧都参与求导的参数。
+- `probes.py::ProbeSuite` 统一接收原验证前向，普通及深度探针有独立采样频率、配额与 CPU 副本。`deep.py::register_deep_probe` 注册专属指标，复用 `pilot.error_budget`、`ceiling_db` 和 `oracle_corner`。RSS 不构造线性分量真值。过拟合模式关闭两个验证探针。
+
 ## 续训
 
 - `src/management/runner.py` 在记录配置和环境后创建 `RunLineage`。`start` 在 `TrainingState.create` 完成校验和恢复后读取真实历史长度。源码包只包含项目 Python 文件。
@@ -30,4 +38,5 @@
 ## 验证
 
 - 核心测试为 `tests/test_cohort_diagnostics.py`、`tests/test_augmentation_stats.py`、`tests/test_lineage.py`。联合开关下的数值等价和过拟合隔离见 `tests/test_training_debug.py`、`tests/test_overfit.py`。
+- 模块调用次序、异常清理、实际更新量、AMP 跳步见 `tests/test_module_diagnostics.py`。已知频带误差、块级择优、同一切片的梯度余弦及模型兼容性见 `tests/test_deep_probes.py`。
 - 从仓库根目录执行 `python -m pytest -q tests`、`node --test tests/flow-pages.test.cjs`、`node docs/flow/build-catalog.cjs --check`。本机 Python 和影像读取环境见[项目说明](../../../README.md#在本机验证)。
