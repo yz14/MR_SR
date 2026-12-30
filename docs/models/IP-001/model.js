@@ -150,13 +150,13 @@
     inspect(view, null);
   }
 
-  // Illustrative HR pixel spacing in mm. The offline page reads no patient metadata.
-
+  // HR spacing after augmentation comes from either the example or the selected record.
   const maskSize = 8;
 
   function spacingChannel(axis, stride, distance) {
     const map = element('span', 'map spacing-' + axis);
-    map.append(element('b', '', (distance * stride).toFixed(1)), element('span', '', 'mm'));
+    map.append(element('b', '', Number((distance * stride).toPrecision(5))), element('span', '', 'mm'));
+    map.title = 'LR spacing = ' + distance * stride + ' mm';
     return [axis === 'x' ? 'LR 横向间距' : 'LR 纵向间距', distance + ' × ' + stride, map];
   }
 
@@ -272,6 +272,25 @@
   }
 
   function comparison(view) {
+    id('parameters-count').title = view.parameterNote;
+    id('grid-compare').replaceChildren(...view.grids.map(([label,size,band],i) => {
+      const item = element('div',i === 2 ? 'window-grid' : '');
+      item.append(element('span','',label),element('strong','',size),element('small','',band));
+      return item;
+    }));
+    id('loss-equations').replaceChildren(...view.equations.map(([task,value]) => {
+      const row = element('div');
+      const symbol = element('b','','L');
+      symbol.append(element('sub','',task === '合计' ? 'total' : task));
+      row.append(symbol,' = ');
+      for (const token of value.split(/(Lrec|Lxy|Lx|Ly)/))
+        if (/^L[a-z]+$/.test(token)) row.append('L',element('sub','',token.slice(1)));
+        else row.append(token);
+      return row;
+    }));
+    id('loss-legend').textContent = 'Lrec 为各任务自身的重建 L1。' + (view.aux ?
+      'L(分量) 为分量 L1。' + (view.train.at(-1).count === 4 ? 'c₁ 与 c₂ 监督同一角区真值，融合后的 c 通过重建损失参与训练。' :
+        '仅监督保留的角区候选。') : '本次无分量损失。');
     document.querySelector('.bracket').hidden = view.v.dualOnly;
     id('tasks').replaceChildren(...view.train.map(row => {
       const task = element('div', 'task');
@@ -288,7 +307,7 @@
   ModelPage.mount('ip001', RelayView.describe, view => {
     FlowPreview.update(view);
     drawNetwork(view.network);
-    id('transform-info').textContent = view.flips[2] ? '当前示例已旋转 90°，dx、dy 已交换。' : '';
+    id('transform-info').textContent = view.flips[2] ? '本例已旋转 90°，dx、dy 已交换。' : '';
     inputs(view);
     directions(view);
     components(view);

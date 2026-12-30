@@ -5,15 +5,23 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+function MapStorage() {
+  const items = new Map();
+  this.setItem = (key,value) => items.set(key,value);
+  this.getItem = key => items.get(key) ?? null;
+  this.removeItem = key => items.delete(key);
+}
+
 const docs = path.resolve(__dirname, '../docs');
 const scripts = [
-  'flow/catalog', 'flow/experiment', 'flow/pipeline', 'flow/plans',
-  'flow/controls', 'models/IP-001/relay'
+  'flow/catalog', 'flow/config', 'flow/grid', 'flow/experiment', 'flow/pipeline', 'flow/plans',
+  'flow/controls', 'flow/records', 'flow/summary', 'models/IP-001/relay'
 ].map(file => readFileSync(path.join(docs,file + '.js'), 'utf8'));
 const {FlowExperiment: experiment, FlowPlans: plans, InPlaneFlow: flow, RelayView: relay,
-  FlowCatalog: catalog, FlowControls: controls} = vm.runInNewContext(
-  scripts.join('\n') + '\n;({FlowExperiment, FlowPlans, InPlaneFlow, RelayView, FlowCatalog, FlowControls})',
-  {URLSearchParams}
+  FlowCatalog: catalog, FlowControls: controls, FlowGrid: grid, FlowConfig: config, FlowRecords: records,
+  FlowSummary: summary} = vm.runInNewContext(
+  scripts.join('\n') + '\n;({FlowExperiment, FlowPlans, InPlaneFlow, RelayView, FlowCatalog, FlowControls, FlowGrid, FlowConfig, FlowRecords, FlowSummary})',
+  {URLSearchParams,URL,sessionStorage:new MapStorage(),crypto:{randomUUID:()=>'token'}}
 );
 const preset = name => experiment.preset(name,plans);
 const baseline = preset('baseline');
@@ -30,7 +38,10 @@ test('shipped presets use the same rules as local overlays and resolved JSON', a
   for (const [name,source] of Object.entries(catalog)) {
     const file = {name:name + '.json',size:100,text:async () => JSON.stringify(source)};
     const direct = await experiment.importFiles([file],plans);
-    assert.equal(JSON.stringify(direct),JSON.stringify(preset(name)));
+    const expected = preset(name);
+    assert.ok(direct.meta.source);
+    assert.deepEqual({...direct.meta,source:null},{...expected.meta,source:null});
+    assert.deepEqual({...direct,meta:null},{...expected,meta:null});
     assert.equal(view({},direct).flow.plan.id,direct.model);
   }
   const parent = {name:'custom.json', size:100, text:async () => JSON.stringify({
@@ -159,4 +170,192 @@ test('cross-family links retain settings without source paths or preview records
   assert.equal(config.model,'ip001');
   assert.equal(config.aux,0);
   assert.equal(JSON.parse(url.searchParams.get('demo')).draw,8);
+});
+
+test('invalid matrices never silently resize, explicit alignment covers every training draw and validation', () => {
+  const v = {...baseline,height:255,columns:257};
+  assert.throws(() => experiment.validate(v),/255 × 257/);
+  assert.equal(v.height,255);
+  assert.equal(v.columns,257);
+  assert.deepEqual({...grid.suggest(v)},{height:256,columns:258});
+  assert.throws(() => view({patch:'512'}),/超出/);
+  assert.throws(() => view({patch:'0',height:10}),/SSIM/);
+  const rot = {...baseline,scale:'2x4',rotate:0.5,columns:258};
+  assert.throws(() => view(rot),/旋转/);
+  assert.equal(grid.suggest(rot).columns,260);
+  assert.equal(view({...rot,source:'K'}).flow.lrSize,'64 × 129');
+  assert.throws(() => view({...rot,rotate:0,swap:true}),/宽度/);
+  assert.throws(() => view({scale:'4',scales:[2],height:258}),/验证/);
+  assert.throws(() => view({scale:'3',patch:'0',height:255,columns:255,model:'haar'}),/Haar/);
+  const v2 = {...v,patch:'0',scales:[3,4]};
+  assert.deepEqual({...grid.suggest(v2)},{height:264,columns:264});
+  assert.equal(view({...v2,...grid.suggest(v2)}).flow.hrSize,'264 × 264');
+});
+
+test('training axis and random scale differ from fixed dual validation and selectable inference', () => {
+  const v = {task:'x',scale:'2x4',scales:[2,4],range:[0.75,0.9]};
+  const {flow:f,model:m} = view(v);
+  assert.match(f.taskLabel,/×[24] \/ ×1$/);
+  assert.match(f.evaluation,/双轴 ×2 \/ ×4/);
+  assert.equal(f.degrade[0].kind,'沿用本例参数');
+  assert.equal(f.degrade[1].kind,'沿用本例倍率');
+  assert.equal(f.liftKind,'沿用本例参数');
+  assert.equal(m.inferInput,'LR 64 × 128');
+  assert.match(m.inferCalls,/Rθ × 4/);
+  assert.equal(m.calls.length,1);
+  const y = view({...v,inferAxis:'y'}).model;
+  assert.equal(y.inferInput,'LR 64 × 256');
+  assert.match(y.inferCalls,/Rθ × 1/);
+  assert.match(y.inferNote,/验证仍用双轴/);
+  assert.match(view({...v,source:'B'}).flow.liftKind,/本例倍率/);
+  assert.throws(() => view({inferAxis:'z'}));
+});
+
+test('same rejection cases as ExperimentConfig, including explicit null, scheduler and initialization', () => {
+  for (const bad of [
+    {model:{name:'ip001',init_checkpoint:'old.pt'}},
+    {model:{name:'adaptive',init_checkpoint:'old.pt'},checkpoint:{resume_from:'other.pt'}},
+    {scheduler:{name:'CosineAnnealingLR'}}, {optimizer:{name:'SGD',nesterov:true}},
+    {data:{datasets:['IXI','ixi']}}, {runtime:{mixed_precision:'fp32'}},
+    {training:{batch_size:null}}, {augmentation:{noise_probability:null}},
+    {degradation:{random_scales:null}}, {model:{params:{depth:null}}},
+    {training:{tasks:['xy','y','x']}}, {training:{unknown_key:true}},
+    {optimizer:{lr:0.001},scheduler:{name:'CosineAnnealingLR',t_max:5,eta_min:0.01}},
+    {optimizer:{name:'Adam',momentum:0.5}}, {experiment:{name:'COM1',group:'test'}}
+  ]) assert.throws(() => experiment.project({...catalog.baseline,...bad},plans),JSON.stringify(bad));
+  assert.throws(() => config.parse('{"x":1,"\\u0078":2}'),/重复/);
+  const v = experiment.project({experiment:{name:'test',group:'test'},data:{manifest:'demo.csv'}},plans);
+  assert.equal(v.noiseMax,0);
+  assert.equal(v.meta.seed,'28');
+  assert.equal(v.meta.csvRoot,'data/raw');
+  assert.equal(v.meta.optimizer.betas.join(), '0.9,0.999');
+  assert.equal(v.meta.best,true);
+  assert.equal(v.meta.last,true);
+});
+
+test('PyTorch parameter counts include each bias, shared weights once, and the optional gate', () => {
+  for (const model of ['ip001','adaptive','xy','yx']) {
+    for (const [width,depth,kernel,expected,withGate] of
+      [[32,4,3,75745,76354],[4,1,3,517,670],[12,7,5,52381,52838]]) {
+      const m = view({model,width,depth,kernel,task:'x'}).model;
+      const count = relay.parameters(m.network,model === 'adaptive');
+      assert.equal(count.shared,BigInt(expected));
+      assert.equal(count.total,BigInt(model === 'adaptive' ? withGate : expected));
+      assert.ok(m.parameterLabel.includes(count.total.toLocaleString('en-US')));
+    }
+  }
+});
+
+test('loss terms and full image / patch grids follow forward, including raw and single-path variants', () => {
+  const m = view().model;
+  assert.equal(m.grids.map(([,size]) => size).join(),'256 × 256,256 × 256,64 × 64,256 × 256');
+  assert.match(m.grids[2][2],/−15/);
+  assert.match(m.grids[3][2],/−63.*同窗/);
+  assert.match(m.equations[2][1],/L\(c₁\).*L\(c₂\).*\/ 4/);
+  assert.match(m.equations[3][1],/\/ 3/);
+  for (const model of ['xy','yx']) {
+    const single = view({model,dualOnly:true}).model;
+    assert.match(single.equations[0][1],model === 'xy' ? /c₁.*\/ 3/ : /c₂.*\/ 3/);
+    assert.equal(single.equations[1][1],'Lxy');
+  }
+  for (const v of [{source:'K'},{aux:0}]) {
+    const noAux = view(v).model;
+    assert.equal(noAux.grids[3][1],'关闭');
+    assert.ok(noAux.equations.slice(0,3).every(([,loss]) => loss === 'Lrec'));
+  }
+});
+
+const sample = {
+  case_number:1, slice:7, step:2, task:'x', source:'image', family:'F', geometry:['flip_x','rotate90'],
+  spacing_xy:[0.85,0.42], scale_xy:[2,1], scale_mode:'fixed', random_cutoff:true, cutoff:0.875,
+  noise_relative:0.0012, noise_sigma:0.024, normalization:20.0051, lr_hw:[320,128], input_hw:[64,64],
+  crop_xy:[12,24], degradation_device:'cpu'
+};
+const report = {epoch:1,seen:9,final:true,pairs:[sample]};
+const file = (name,data) => ({name,size:100,text:async () => typeof data === 'string' ? data : JSON.stringify(data)});
+
+test('real slice replay supersedes illustrative geometry, direction, spacing, noise and crop', () => {
+  const p = records.readRecords(JSON.stringify(report)).pairs[0];
+  const {flow:f,model:m} = view({record:p});
+  assert.equal(f.axis,'x');
+  assert.equal(f.hrSize,'320 × 256');
+  assert.equal(f.sourceShape,'[S, 1, 256, 320]');
+  assert.equal(f.band,'−55～+55');
+  assert.equal(f.spacing.join(),'0.85,0.42');
+  assert.match(f.cropText,/y = 24.*x = 12/);
+  assert.match(f.normalization,/20.0051.*第 2 批/);
+  assert.match(f.degrade.at(-1).summary,/0.024/);
+  assert.equal(m.calls.length,1);
+  assert.equal(m.inferInput,'LR 128 × 128');
+  assert.equal(m.randomized,false);
+  assert.ok(!records.compatible(p,baseline));
+  assert.ok(records.compatible(p,{...baseline,flipX:1,rotate:0.5,range:[0.8,1]}));
+  for (const changes of [{crop_xy:[1,3]},{crop_xy:null},{task:'xy'},{spacing_xy:[0,1]},
+    {source:'kspace'},{geometry:['rotate90','flip_x']},{normalization:0}])
+    assert.throws(() => records.validate({...sample,...changes}));
+});
+
+test('Windows reports and JSON must agree per column, progress and epoch', async () => {
+  const png = '<img alt="test" src="data:image/png;base64,iVBORw0KGgoA">';
+  const html = [
+    '训练输入核对 · 第 1 轮 本轮抽样完成 已看过 9 对',
+    '<th><strong>x · ×2 / ×1 · 固定倍率</strong>例 1 · 层 7',
+    '  <p>左右翻转 · 逆时针 90°<br>F · 随机截止 87.50%<br>加噪 σ 0.120% × LR 峰值<br>裁块 x=12, y=24 · 64 × 64</p>',
+    '  <small>归一化 s = 20.005 · cpu</small></th>',
+    png,png,png,'<script>throw new Error()</script><img src="https://invalid/">'
+  ].join('\r\n');
+  const loaded = await records.load([file('input_preview.html',html),file('input_preview.json',report),
+    file('config_resolved.json',catalog.baseline)],plans);
+  assert.equal(loaded.report.labels.length,1);
+  assert.equal(loaded.report.images.length,3);
+  assert.equal(loaded.config.meta.source,'运行时配置');
+  const settings = {...baseline,flipX:1,rotate:0.5,range:[0.8,1],pairs:3};
+  assert.ok(records.fitsReport(loaded.report,settings));
+  assert.ok(!records.fitsReport(loaded.report,{...settings,pairs:0}));
+  const resumed = {...settings,meta:{...settings.meta,resume:true,resumed:3}};
+  assert.ok(!records.fitsReport(loaded.report,resumed));
+  assert.ok(records.fitsReport({...loaded.report,epoch:4},resumed));
+  for (const bad of ['第 1 轮','已看过 9 对','层 7','87.50','0.120','x=12','20.005','左右翻转']) {
+    assert.throws(() => records.combine(report,records.readReport(html.replace(bad,'不一致'))));
+  }
+  assert.throws(() => records.readReport('<script>throw 1</script>'));
+  const experimentFile = file('input_preview.json',catalog.input_preview);
+  assert.equal((await records.load([experimentFile],plans)).config.name,'input_preview');
+});
+
+test('joint load checks run settings and resume epoch, links omit paths, images and identifiers', async () => {
+  const cfg = {...catalog.baseline,checkpoint:{resume_from:'private/last.pt'},training:{epochs:6}};
+  const history = {model:{name:'ip001',width:32,depth:4},resumed_epoch:3,sampling:{family:'F',sx:2,sy:2},
+    train:{seed:28,epochs:6,batch_size:1,lr:0.0001,patch:64,dual_only:false}};
+  const load = details => records.load([file('training.json',{details,epochs:[]}),file('config_resolved.json',cfg)],plans);
+  const {config:v} = await load(history);
+  assert.equal(v.meta.resumed,3);
+  await assert.rejects(load({...history,resumed_epoch:6}));
+  await assert.rejects(load({...history,train:{...history.train,batch_size:99}}));
+  const link = {href:'file:///docs/model.html'};
+  summary.transfer(link,{...v.meta,root:'private/location',csvRoot:'private/data'},
+    {...sample,display_range:[0,1],image:'pixels'});
+  assert.doesNotMatch(link.href,/private|pixels|spacing|normalization|case_number/);
+  const query = new URL(link.href).searchParams;
+  const data = summary.receive(query);
+  assert.equal(data.record.step,2);
+  assert.equal(data.meta.resumed,3);
+  assert.doesNotMatch(JSON.stringify(data),/private|case_number|slice|pixels|display_range/);
+  assert.equal(summary.receive(query),null);
+});
+
+test('K-space replay uses CPU degradation, block replay omits frequency and both retain the selected device path', () => {
+  const raw = {...sample,source:'kspace',geometry:[],random_cutoff:false,cutoff:1};
+  const k = view({record:records.validate(raw),device:'gpu'});
+  assert.equal(k.flow.source,'K');
+  assert.equal(k.flow.prepDevice,'CPU');
+  assert.equal(k.flow.modelDevice,'GPU');
+  assert.equal(k.model.aux,false);
+  assert.match(k.model.grids[0][2],/中心矩形/);
+  const block = {...sample,family:'B',random_cutoff:false,cutoff:null,degradation_device:'cuda:0'};
+  const b = view({record:records.validate(block),device:'gpu'});
+  assert.equal(b.flow.prepDevice,'GPU');
+  assert.equal(b.flow.degrade[0].name,'分块平均');
+  assert.ok(b.model.grids.every(([,size,band]) => size && band.includes('块均值')));
+  assert.match(b.flow.evaluation,/截止 100%/); // the current experiment still validates with F
 });

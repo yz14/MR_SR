@@ -9,11 +9,15 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="../../flow/experiment.css">
   <script defer src="../../flow/catalog.js"></script>
+  <script defer src="../../flow/config.js"></script>
+  <script defer src="../../flow/grid.js"></script>
   <script defer src="../../flow/experiment.js"></script>
   <script defer src="../../flow/panel.js"></script>
   <script defer src="../../flow/pipeline.js"></script>
   <script defer src="../../flow/plans.js"></script>
   <script defer src="../../flow/controls.js"></script>
+  <script defer src="../../flow/summary.js"></script>
+  <script defer src="../../flow/records.js"></script>
   <script defer src="../shared/page.js"></script>
   <script defer src="../shared/diagrams.js"></script>
   <script defer src="../../flow/preview.js"></script>
@@ -46,6 +50,7 @@
       <div class="sheet-head">
         <h2 id="overview"><b>1</b>模型整体架构</h2>
         <span class="badge" data-text="summary"></span>
+        <span id="parameters-count" data-text="parameterLabel"></span>
         <span class="meta"><span data-text="shapeTitle"></span> · 输入与输出 <code data-text="baseShape"></code></span>
       </div>
       <div class="intro">
@@ -149,6 +154,8 @@
       </summary>
       <div class="detail">
         <div class="directions">
+          <h3>整图与模型窗口 <span class="english">高度 × 宽度</span></h3>
+          <div id="grid-compare"></div>
           <h3>方向与权重共享</h3>
           <div id="routes"></div>
           <p id="transpose"></p>
@@ -194,17 +201,24 @@
           <p data-text="targetNote"></p>
         </div>
         <div>
-          <h3>推理 <span class="badge" data-text="inferSummary"></span></h3>
+          <h3 class="infer-title">推理 <span class="badge" data-text="inferSummary"></span>
+            <label class="picker"><select id="infer-axis" aria-label="独立推理方向">
+              <option value="xy">默认双轴 xy</option><option value="x">独立推理 x</option><option value="y">独立推理 y</option>
+            </select></label>
+          </h3>
           <div class="chain infer">
             <span class="unit"><strong data-text="inferInput"></strong><small>归一化 · 升网格</small></span>
-            <i></i><span class="unit box"><strong data-text="model"></strong><small>整图前向 1 次</small></span>
-            <i></i><span class="unit"><strong data-text="inferOutput"></strong><small>恢复原强度</small></span>
+            <i></i><span class="unit box"><strong data-text="model"></strong><small data-text="inferCalls"></small></span>
+            <i></i><span class="unit"><strong data-text="inferOutput"></strong><small>拼回整例 · 恢复原强度</small></span>
           </div>
-          <p>只输入 LR 与采样条件。使用固定倍率和截止设置，关闭几何增强、训练噪声和裁块。按整例尺度归一化，分批预测后拼回整例，再乘回尺度。</p>
+          <p data-text="inferNote"></p>
         </div>
       </div>
       <details class="fineprint">
-        <summary><span class="toggle">监督与可选设置</span></summary>
+        <summary><span class="toggle">损失公式与可选设置</span></summary>
+        <div id="loss-equations"></div>
+        <p id="loss-legend"></p>
+        <p data-text="parameterNote"></p>
         <p data-text="trainingNote"></p>
         <p>第二步在训练和推理时都接收第一步的真实预测。HR 只用于监督和评测。推理或测试指定 <code>--unconstrained</code> 时会跳过各次残差投影，图中展示默认路径。</p>
       </details>

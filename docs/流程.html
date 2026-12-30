@@ -9,11 +9,15 @@
   <!-- Classic deferred scripts also work when this page is opened via file://. -->
   <link rel="stylesheet" href="flow/experiment.css">
   <script defer src="flow/catalog.js"></script>
+  <script defer src="flow/config.js"></script>
+  <script defer src="flow/grid.js"></script>
   <script defer src="flow/experiment.js"></script>
   <script defer src="flow/panel.js"></script>
   <script defer src="flow/pipeline.js"></script>
   <script defer src="flow/plans.js"></script>
   <script defer src="flow/controls.js"></script>
+  <script defer src="flow/summary.js"></script>
+  <script defer src="flow/records.js"></script>
   <script defer src="models/shared/diagrams.js"></script>
   <script defer src="flow/preview.js"></script>
   <script defer src="flow/page.js"></script>
@@ -58,11 +62,13 @@
         <summary class="strip">
           <span class="heading"><b>1</b>读取一例</span>
           <span class="device">CPU</span><span class="lead" data-text="input"></span>
-          <span class="example-shape">示例 <code data-text="sourceShape"></code></span>
+          <span class="dataset-badge" data-text="dataset" id="dataset-badge"></span>
+          <span class="example-shape"><span data-text="gridLabel"></span> <code data-text="sourceShape"></code></span>
           <span class="io" data-text="readMode"></span>
           <span class="more">说明<svg aria-hidden="true"><use href="#chevron"/></svg></span>
         </summary>
         <dl class="notes" data-notes="setupNotes"></dl>
+        <div id="device-reference"></div>
       </details>
       <div class="transform" id="transform">
         <div class="geo-heading">
@@ -78,6 +84,7 @@
       <div class="strip task-strip">
         <h2 class="heading"><b>2</b>退化任务</h2>
         <span class="lead" data-text="taskLabel"></span>
+        <span class="tag random" id="scale-mode" data-text="scaleMode"></span>
         <span class="tag" data-text="cutoffText" id="cutoff-summary"></span>
         <strong class="dim" data-text="reduction"></strong>
         <button type="button" data-draw hidden>换一例</button>
@@ -137,7 +144,7 @@
           <span class="bar">
             <span class="heading"><b>5A</b><span data-text="liftTitle"></span></span>
             <span class="device" data-text="modelDevice"></span>
-            <span class="tag" data-text="liftKind"></span>
+            <span class="tag" id="lift-kind" data-text="liftKind"></span>
             <span class="dim" data-text="liftSize"></span>
             <span class="more">参数<svg aria-hidden="true"><use href="#chevron"/></svg></span>
           </span>
@@ -153,7 +160,7 @@
 
     <section class="strip" id="crop-step" aria-label="裁块">
       <h2 class="heading"><b>6</b>同窗口裁块</h2>
-      <span class="tag random" id="crop-random">逐批随机</span>
+      <span class="tag random" id="crop-random" data-text="cropKind"></span>
       <span class="lead" data-text="cropText"></span>
       <code data-text="baseShape"></code>
     </section>

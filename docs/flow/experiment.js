@@ -25,7 +25,8 @@ const FlowExperiment = (() => {
     return output;
   };
 
-  function validate(v) {
+  function validate(v,checkGrid=true) {
+    requireValue(['xy','x','y'].includes(v.inferAxis),invalid('独立推理方向'));
     requireValue(validName(v.name), invalid('experiment.name'));
     for (const key of ['flipX','flipY','rotate','noiseP','cutoff'])
       requireValue(probability(v[key]), invalid(key));
@@ -58,26 +59,12 @@ const FlowExperiment = (() => {
     const scales = v.scales.length ? v.scales : scalePair(v.scale);
     requireValue(!patch || scales.every(s => patch % s === 0), '裁块边长必须与所有训练倍率对齐。');
     requireValue(!patch || v.model !== 'haar' || patch % 2 === 0, 'Haar 要求偶数边长。');
+    if (checkGrid) FlowGrid.verify(v);
     return v;
   }
 
-  // Catch misspelled settings instead of silently drawing their defaults.
-  // The full training validator (including paths and optimizer specifics) remains in Python.
-  function checkKeys(input, template, prefix = '') {
-    requireValue(isObject(input), invalid(prefix));
-    for (const [key,value] of Object.entries(input)) {
-      if (!prefix && ['$schema','extends'].includes(key)) continue;
-      requireValue(Object.hasOwn(template,key), '未知配置项 ' + prefix + key);
-      if (!isObject(template[key])) continue;
-      if (key === 'scheduler') requireValue(isObject(value), invalid(key));
-      else checkKeys(value,template[key],prefix + key + '.');
-    }
-  }
-
-  function project(cfg, available) {
-    requireValue(isObject(cfg) && isObject(cfg.experiment) && isObject(cfg.data),
-      '请选择完整实验 JSON、config_resolved.json 或单层继承配置。');
-    checkKeys(cfg,FlowCatalog.baseline);
+  function project(input, available, source='内置实验') {
+    const cfg = FlowConfig.complete(input);
     const {data, runtime:r={}, model:m={}, training:t={}, degradation:d={}, preprocessing:p={},
       augmentation:a={}, loss={}, optimizer={}, scheduler={}, debug={}} = cfg;
     const name = cfg.experiment.name;
@@ -99,7 +86,8 @@ const FlowExperiment = (() => {
     requireValue(p.patch_size == null || positive(p.patch_size), invalid('patch_size'));
     const tasks = t.tasks ?? ['x','y','xy'];
     requireValue(Array.isArray(tasks) && ['["xy"]','["x","y","xy"]'].includes(JSON.stringify(tasks)), invalid('training.tasks'));
-    return validate({
+    const v = validate({
+      meta:FlowConfig.metadata(cfg,source),inferAxis:'xy',
       name, model, width, depth, kernel, residual, csv, central:data.central_slices ?? null,
       prefetch:data.prefetch ?? false, batch:t.batch_size ?? 1, epochs:t.epochs ?? 1,
       device: cuda ? (policy === 'model' ? 'gpu' : 'batch') : 'cpu', modelPolicy:policy === 'model',
@@ -112,7 +100,10 @@ const FlowExperiment = (() => {
       aux:loss.auxiliary ?? 0.1, optimizer:optimizer.name ?? 'Adam', lr:optimizer.lr ?? 0.0001,
       scheduler:scheduler.name ?? 'none', clip:t.gradient_clip ?? null, pairs:debug.input_pairs ?? 0,
       height:256, columns:256, draw:0
-    });
+    },false);
+    // No matrix is stored in experiment JSON. Pick one example compatible
+    // with every possible train orientation/scale and the validation grid.
+    return validate({...v,...FlowGrid.suggest(v)});
   }
 
   function resolve(child, parent) {
@@ -131,9 +122,7 @@ const FlowExperiment = (() => {
     requireValue(files.length && files.length <= 2, '请选一份配置，或同时选择一份子配置及其父配置。');
     const entries = await Promise.all(Array.from(files, async file => {
       requireValue(file.size <= 2e6, '配置文件过大。');
-      let config;
-      try { config = JSON.parse((await file.text()).replace(/^\uFEFF/,'')); }
-      catch { throw Error('无法解析 JSON，请检查文件格式与编码。'); }
+      const config = FlowConfig.parse(await file.text());
       requireValue(isObject(config), '配置必须为 JSON 对象。');
       return {file, config};
     }));
@@ -141,7 +130,10 @@ const FlowExperiment = (() => {
     const parent = entries.find(item => item !== child);
     if (parent) requireValue(child.config.extends && [String(child.config.extends).split(/[\\/]/).pop(),
       'config_base.json'].includes(parent.file.name), '所选文件不构成一组父子配置。');
-    return project(resolve(child.config, parent?.config), available);
+    if (parent) project(parent.config,FlowPlans);
+    const source = parent ? '本地父子配置' : child.config.extends ? '子配置 + 内置 IP-001 基线' :
+      child.file.name === 'config_resolved.json' ? '运行时配置' : '本地完整配置';
+    return project(resolve(child.config, parent?.config),available,source);
   }
 
   // Only use a private illustrative draw, never claim to replay a training RNG.
@@ -160,17 +152,10 @@ const FlowExperiment = (() => {
     const y = picked || (swapped ? baseX : baseY);
     const vary = v.source !== 'B' && v.range;
     const c = vary ? v.range[0] + (v.range[1] - v.range[0]) * random() : v.cutoff;
-    // The config does not contain an image matrix. Round the example up only
-    // when necessary to support a new imported scale or patch.
-    const align = (n, ratio) => {
-      const step = v.model === 'haar' && ratio % 2 ? ratio * 2 : ratio;
-      return step * Math.ceil(Math.max(n, +v.patch) / step);
-    };
-    const H = align(flips[2] ? v.columns : v.height, y);
-    const W = align(flips[2] ? v.height : v.columns, x);
+    const [H,W] = flips[2] ? [v.columns,v.height] : [v.height,v.columns];
     const variableScale = new Set(v.scales).size > 1 || (v.swap && baseX !== baseY);
     const variableRotation = !raw && [v.flipX,v.flipY,v.rotate].some(p => p > 0 && p < 1);
-    return {flips, swapped, x, y, H, W, baseX, baseY, cutoff:v.source === 'B' ? 1 : c,
+    return {flips, swapped, x, y, H, W, baseX, baseY, variableScale, cutoff:v.source === 'B' ? 1 : c,
       randomized:variableScale || variableRotation || !!(vary && vary[0] < vary[1])};
   }
 

@@ -87,19 +87,22 @@ const FlowPanel = (() => {
       groups.append(fieldset);
     }
     const apply = element('button','primary','应用到图示');
+    const align = element('button','','对齐尺寸');
+    align.id = 'align-grid';
+    align.type = 'button';
+    align.title = '向上调整示例高宽，兼容所有训练方向、倍率、窗口与同尺寸验证';
     const actions = element('div','settings-actions');
-    actions.append(path,error,clear,apply);
+    actions.append(path,error,align,clear,apply);
     form.append(groups,actions);
     dialog.append(title,hint,form);
     document.body.append(dialog);
     let current;
-    form.onsubmit = event => {
-      event.preventDefault();
+    function read() {
       const v = {...current};
       for (const {key,input,kind} of controls) {
         if (input.disabled) continue;
         const s = input.value.trim();
-        if (key === 'scale') v.scale = s.replace(/\s*[×,，/X]\s*/g,'x');
+        if (key === 'scale') v.scale = s.replace(/\s*[×,，/Xx]\s*/g,'x');
         else if (key === 'patch') v.patch = s;
         else if (key === 'scales' || key === 'range')
           v[key] = s ? s.split(/[,，]/).map(Number) : key === 'scales' ? [] : null;
@@ -110,7 +113,23 @@ const FlowPanel = (() => {
       }
       if (v.device !== current.device) v.modelPolicy = v.device === 'gpu';
       if (v.dualOnly) v.task = 'xy';
+      return v;
+    }
+    align.onclick = () => {
       try {
+        const v = FlowExperiment.validate(read(),false);
+        const {height,columns} = FlowGrid.suggest(v);
+        form.elements.namedItem('height').value = height;
+        form.elements.namedItem('columns').value = columns;
+        groups.scrollTop = 0;
+        error.textContent = '';
+        path.textContent = '兼容示例 ' + height + ' × ' + columns + '，应用后生效';
+      } catch (err) { error.textContent = err.message; }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      try {
+        const v = read();
         FlowExperiment.validate(v);
         commit(v);
         dialog.close();
@@ -120,13 +139,14 @@ const FlowPanel = (() => {
       current = v;
       error.textContent = '';
       path.textContent = '选中参数查看对应的 JSON 字段';
-      hint.textContent = '只改变页面展示。随机倍率与换轴互斥，截止比例取 (0, 1]。' +
+      hint.textContent = '仅调整图示。尺寸需兼容所有可能的训练方向与同尺寸验证。随机倍率与换轴互斥，截止比例取 (0, 1]。' +
         (v.source === 'K' ? '真实 K 空间跳过几何增强，退化固定在 CPU。' :
          v.source === 'B' ? '分块平均无需设置截止频率。' : '');
       for (const {input,key,kind} of controls) {
         input.value = Array.isArray(kind) ? Number(v[key]) : kind === 'percent' ?
           Number((v[key] * 100).toPrecision(12)) : v[key] ?? '';
-        input.disabled = (v.source === 'K' && ['flipX','flipY','rotate'].includes(key)) ||
+        if (key === 'device') input.options[2].text = v.source === 'K' ? 'GPU / CPU（K）' : 'GPU / GPU';
+        input.disabled = (v.source === 'K' && ['flipX','flipY','rotate','chunk'].includes(key)) ||
           (v.source === 'B' && ['cutoff','range'].includes(key));
       }
       dialog.showModal();

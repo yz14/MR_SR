@@ -375,3 +375,34 @@
   .infer { font-size: 11px; }
   .infer .box { min-width: 0; padding: 4px; }
 }
+
+#parameters-count {
+  padding: 2px 8px; font-size: 13px; font-weight: 600; border-radius: 6px;
+  background: #e7e9fa; color: #4d4a93; cursor: help;
+}
+#grid-compare, #loss-equations { display: grid; gap: 8px; margin: 8px 0 15px; }
+#grid-compare { grid-template-columns: repeat(4,minmax(0,1fr)); }
+#grid-compare > div {
+  display: grid; align-content: start; gap: 3px; border: 1px solid #d8e6f9; border-radius: 9px;
+  background: #f5f9ff; color: var(--blue); padding: 9px 12px; font-size: 13px; font-weight: 600;
+}
+#grid-compare .window-grid { background: #f4f3fe; color: var(--indigo); border-color: #dad7f4; }
+#grid-compare strong { font-size: 16px; color: var(--ink); }
+#grid-compare small { color: var(--text); font-size: 13px; font-weight: 500; }
+#loss-equations { grid-template-columns: repeat(2,minmax(0,1fr)); margin-bottom: 9px; }
+#loss-equations > div { padding: 8px 10px; background: var(--page); border-radius: 7px; font-size: 14px; overflow-wrap: anywhere; }
+#loss-equations b { color: var(--indigo); }
+#loss-equations > div:last-child { color: var(--green); background: var(--mint); }
+.infer-title { flex-wrap: wrap; }
+.infer-title .picker { margin-left: auto; }
+.infer-title select { font-size: 13px; height: 30px; }
+.infer .box small { white-space: normal; }
+@media (max-width: 930px) {
+  #grid-compare { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #loss-equations { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 500px) {
+  #grid-compare > div { padding: 7px; }
+  #grid-compare small { font-size: 12px; }
+  .infer-title .picker { margin-left: 0; }
+}

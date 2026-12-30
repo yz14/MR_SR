@@ -4,47 +4,29 @@ const FlowPreview = (() => {
   const id = key => document.getElementById(key);
   const {element} = FlowControls;
   let view, local;
-  const problem = () => { throw Error('请选取训练生成的 input_preview.html 或 input_preview.json。'); };
-
-  function readReport(html) {
-    const images = Array.from(html.matchAll(/<img alt="[^"]*" src="data:image\/png;base64,(iVBORw0KGgo[A-Za-z0-9+/=]+)">/g),
-      m => 'data:image/png;base64,' + m[1]);
-    const labels = Array.from(html.matchAll(/<th><strong>([\s\S]*?)<\/th>/g), m =>
-      m[1].replace(/\n\s+/g,'\n').replace(/<br>|<\/strong>|<\/p>/g,'\n').replace(/<[^>]+>/g,'').replace(/\n+/g,'\n').trim());
-    if (!labels.length || labels.length > 64 || ![labels.length*2,labels.length*3].includes(images.length)) problem();
-    const epoch = Number(html.match(/训练输入核对 · 第 (\d+) 轮/)?.[1]);
-    return {images,labels,epoch,final:html.includes('本轮抽样完成')};
+  let api;
+  function signature(v) {
+    const {task,draw,inferAxis, ...settings} = v;
+    return JSON.stringify(settings);
   }
-
-  function readRecords(raw) {
-    const record = JSON.parse(raw);
-    const {pairs,epoch} = record;
-    if (!Array.isArray(pairs) || !pairs.length || pairs.length > 64 || !Number.isInteger(epoch)) problem();
-    const labels = pairs.map(p => {
-      const names = {flip_x:'左右翻转', flip_y:'上下翻转', rotate90:'逆时针 90°'};
-      if (!['x','y','xy'].includes(p.task) || !Array.isArray(p.scale_xy) ||
-          !Array.isArray(p.geometry) || !Array.isArray(p.input_hw) || !Array.isArray(p.spacing_xy) ||
-          !Array.isArray(p.lr_hw) || !Number.isFinite(p.normalization)) problem();
-      return [
-        p.task + ' · ×' + p.scale_xy.join(' / ×') + ' · ' + ({fixed:'固定倍率',swapped:'倍率换轴',random:'随机倍率'}[p.scale_mode] || ''),
-        '例 ' + p.case_number + ' · 层 ' + p.slice + ' · 第 ' + p.step + ' 批 · ' + p.degradation_device,
-        p.geometry.map(key => names[key]).join(' → ') || '无几何变换',
-        (p.source === 'kspace' ? '复数 K → RSS' : p.family) +
-          (p.cutoff == null ? '' : (p.random_cutoff ? ' · 随机截止 ' : ' · 截止 ') + InPlaneFlow.pct(p.cutoff)),
-        p.noise_sigma ? 'σ ' + InPlaneFlow.pct(p.noise_relative) + ' × 峰值' : '未加噪',
-        'LR ' + p.lr_hw.join(' × ') + ' → ' + p.input_hw.join(' × '),
-        p.crop_xy ? '裁块起点 (x, y) = ' + p.crop_xy.join(', ') : '整图',
-        'HR spacing (x, y) = ' + p.spacing_xy.join(', '),
-        's = ' + p.normalization.toPrecision(6)
-      ].join('\n');
-    });
-    return {labels, images:[],epoch, final:record.final};
+  function changed() {
+    return local && (local.signature !== signature(api.current()) || !FlowRecords.fitsReport(local,api.current()));
   }
-
-  async function load(files) {
-    if (files.length !== 1 || files[0].size > 64*1024*1024) problem();
-    const text = (await files[0].text()).trim();
-    return text.startsWith('{') ? readRecords(text) : readReport(text);
+  function state() {
+    if (!local && view.v.record) return '回放参数 · 未载入图像';
+    if (!local) return '仿体示意';
+    if (changed()) return '记录与当前配置可能不一致';
+    return local.withConfig ? '本地训练记录 · 同次载入配置' : '本地训练记录 · 来源未关联';
+  }
+  function replay(i) {
+    const p = local.pairs[i];
+    if (p.task !== 'xy' && api.current().dualOnly) {
+      id('preview-error').textContent = '当前实验仅训练 xy。请同时选择与该切片对应的实验配置。';
+      return;
+    }
+    api.play(p);
+    id('preview-dialog').close();
+    window.scrollTo(0,0);
   }
 
   function mockup() {
@@ -60,23 +42,35 @@ const FlowPreview = (() => {
   }
 
   function display() {
-    const {labels,images,epoch,final} = local || mockup();
+    const linked = !local && view.v.record;
+    const {labels,images,epoch,final} = local || (linked ?
+      {labels:[FlowRecords.caption(linked)],images:[]} : mockup());
     const size = labels.length;
     const diff = images.length === 3*size;
     id('delta-toggle').hidden = !diff;
     id('actual-toggle').hidden = !local || !images.length;
     id('clear-preview').hidden = !local;
     id('preview-error').textContent = '';
-    id('preview-status').textContent = local ? '本地训练记录 · ' + size + ' 对' +
+    id('preview-status').classList.toggle('mismatch',!!changed());
+    id('preview-status').textContent = local ? state() + ' · 已看过 ' + local.seen + ' 对，展示 ' + size + ' 对' +
       (epoch ? ' · 第 ' + epoch + ' 轮' + (final ? ' · 已完成' : ' · 采样中') : '') :
-      '合成仿体示意 · ' + InPlaneFlow.grid(view.nh,view.nw) + ' · ' +
+      linked ? state() : '合成仿体示意 · ' + InPlaneFlow.grid(view.nh,view.nw) + ' · ' +
       (InPlaneFlow.transforms.filter((_,i) => view.flips[i]).join(' → ') || '无几何变换');
     const table = element('table');
     table.className = local ? 'recorded' : 'illustration';
     table.classList.toggle('actual-size',id('actual').checked);
     const header = table.createTHead().insertRow();
     header.append(element('th','','任务与处理'));
-    for (const label of labels) header.append(element('th','',label));
+    labels.forEach((label,i) => {
+      const cell = element('th');
+      if (local?.pairs) {
+        const button = element('button','replay-pair','回放第 ' + (i+1) + ' 列');
+        button.onclick = () => replay(i);
+        cell.append(button);
+      }
+      cell.append(label);
+      header.append(cell);
+    });
     const body = table.createTBody();
     for (const [row,title] of ['模型输入','HR 真值','绝对差 ×4'].entries()) {
       if (row*size >= images.length || (row === 2 && !id('delta').checked)) break;
@@ -85,6 +79,10 @@ const FlowPreview = (() => {
       for (let i=0;i<size;i++) {
         const image = images[row*size+i];
         const cell = tr.insertCell();
+        if (local?.pairs) {
+          cell.className = 'click-pair';
+          cell.onclick = () => replay(i);
+        }
         if (typeof image !== 'string') cell.append(image);
         else {
           const img = element('img');
@@ -98,7 +96,9 @@ const FlowPreview = (() => {
     id('preview-note').textContent = local ?
       (images.length ? '每列共用灰度范围。差图为 |输入底图 − HR| × 4。' :
         'JSON 仅保存实际抽样参数。查看对应像素请打开同一运行目录的 input_preview.html。') +
-      ' 本地记录独立于演示参数。倍率按横 / 纵排列，层号与裁块坐标从 0 开始。' :
+      (local.pairs ? ' 点击列头回放该切片。' : ' 同时选择对应的 JSON 可逐列回放。') +
+      ' 倍率按横 / 纵排列，层号与裁块坐标从 0 开始。' :
+      linked ? '跨页仅传递所选列的处理参数。查看图像请在本页打开同一次运行的预览文件。' :
       (view.v.pairs ? '当前配置最多抽取 ' + view.v.pairs + ' 对。' : '设置 debug.input_pairs 大于 0 可开启训练预览。') +
       '仿体仅示意方向和配对关系。训练时，三任务且名额至少 3 对时按任务均分，余数随机分配。';
   }
@@ -106,20 +106,52 @@ const FlowPreview = (() => {
   function update(data) {
     view = data;
     const active = !!data.v.pairs;
+    const badge = id('record-status');
+    badge.textContent = state();
+    badge.className = 'record-state' + (local || data.v.record ? changed() ? ' mismatch' : ' loaded' : '');
+    const banner = id('replay-strip');
+    const p = data.v.record;
+    banner.hidden = !p;
+    if (p) {
+      const i = local?.pairs?.indexOf(p) ?? -1;
+      const info = element('span','',p.task + ' · ×' + p.scale_xy.join(' / ×') + ' · ' +
+        'spacing ' + p.spacing_xy.join(' / ') + ' · ' + p.degradation_device + ' · s = ' + Number(p.normalization.toPrecision(6)));
+      const leave = element('button','','退出回放');
+      leave.id = 'exit-replay';
+      leave.onclick = () => api.play(null);
+      banner.replaceChildren(element('strong','','切片回放' + (i >= 0 ? ' · 第 ' + (i+1) + ' 列' : '')),info);
+      if (i >= 0 && local.images.length) {
+        for (const [index,title] of [[i,'输入'],[i+local.pairs.length,'HR']]) {
+          const image = element('img');
+          image.src = local.images[index];
+          image.alt = title;
+          banner.append(title,image);
+        }
+      }
+      banner.append(element('small','', (p.warning || changed() || !FlowRecords.compatible(p,api.current()) ? '配置可能不一致 · ' : '') +
+        '输入来自记录，模型与训练设置沿用当前配置'),leave);
+    }
     id('debug-step')?.classList.toggle('enabled',active);
     const mini = id('debug-mini');
     mini?.replaceChildren();
-    if (mini && active) {
+    if (mini && active && !local && !p) {
       const n = data.v.dualOnly ? 1 : Math.min(data.v.pairs,3);
       for (let i=0;i<n*2;i++) mini.append(ModelDrawing.phantom('mini-'+i,i<n?2:0,i<n?2:0,data.flips));
       mini.style.setProperty('--count',n);
       mini.title = '上下配对示意';
     }
-    id('view-preview').textContent = local ? '查看本地记录' :
+    id('view-preview').textContent = local ? '查看本地记录' : p ? '查看回放参数' :
       (data.debugAction || (active ? '训练输入核对 · ' + data.v.pairs + ' 对' : '训练输入核对 · 关闭'));
   }
 
   function mount() {
+    const badge = element('span','record-state');
+    badge.id = 'record-status';
+    id('view-preview').before(badge);
+    const banner = element('div','replay-strip');
+    banner.id = 'replay-strip';
+    banner.hidden = true;
+    document.querySelector('.top .wrap').append(banner);
     const dialog = element('dialog');
     dialog.id = 'preview-dialog';
     dialog.setAttribute('aria-labelledby','preview-title');
@@ -128,10 +160,10 @@ const FlowPreview = (() => {
     <div class="preview-head">
       <h2 id="preview-title">训练输入核对 · Debug</h2>
       <button type="button" id="import-preview">打开本地预览</button>
-      <input type="file" hidden accept=".json,.html" id="preview-files">
+      <input type="file" hidden multiple accept=".json,.html" id="preview-files">
       <button type="button" id="close-preview" aria-label="关闭预览">关闭</button>
     </div>
-    <p class="preview-guide">在运行目录选择 input_preview.html 查看真实图像，或选择 input_preview.json 查看实际参数。文件仅在本页读取。</p>
+    <p class="preview-guide">选择 input_preview.html 看图，选择 input_preview.json 回放实际参数。可与 config_resolved.json 一起多选。页面仅在本地读取并核对可比字段。</p>
     <div id="preview-error" role="alert"></div>
     <div class="preview-head">
       <strong id="preview-status"></strong>
@@ -149,17 +181,21 @@ const FlowPreview = (() => {
     id('import-preview').onclick = () => file.click();
     id('delta').onchange = display;
     id('actual').onchange = () => id('preview-scroll').firstChild.classList.toggle('actual-size',id('actual').checked);
-    id('clear-preview').onclick = () => { local = null; id('actual').checked = false; update(view); display(); };
+    id('clear-preview').onclick = () => { local = null; id('actual').checked = false; api.play(null); display(); };
     file.onchange = async () => {
       if (!file.files.length) return;
       try {
-        local = await load(file.files);
-        id('actual').checked = id('delta').checked = false;
-        update(view);
+        await api.load([...file.files],true);
         display();
-      } catch { id('preview-error').textContent = '未能读取预览。请检查文件是否为完整的 input_preview.html 或 input_preview.json，且不超过 64 MB。'; }
+      } catch (err) { id('preview-error').textContent = err instanceof SyntaxError ? '无法解析预览 JSON。' : err.message; }
       file.value = '';
     };
   }
-  return {mount,update};
+  function attach(report,withConfig) {
+    local = {...report,signature:signature(api.current()),withConfig};
+    id('delta').checked = id('actual').checked = false;
+    update(view);
+  }
+  return {mount,update,attach,changed,connect:handlers=>{api=handlers;}};
+
 })();

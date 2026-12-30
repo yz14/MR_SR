@@ -20,8 +20,9 @@
 | 续训、定期留档与最佳权重 | `src/checkpoints.py::TrainingState.create` 在预检和训练时核对并恢复完整状态。`finish_epoch` 在验证后调度并保存。`src/experiment.py::restore` 读取推理权重。连续训练和续训对照见 `tests/test_training_options.py` |
 | 新方案与对照 | `src/models/__init__.py::MODELS`、`src/models/common.py::Prediction`。IP-001 在 `src/models/ip001.py::Relay`，其余对照在 `src/models/controls.py` |
 | 交互训练流程图 | [流程.html](../流程.html) 可离线打开。向 `docs/flow/plans.js` 登记方案，按需覆盖 `pipeline.js` 的步骤。`InPlaneFlow.describe` 计算退化顺序、网格、设备流转和损失，`page.js` 和 `style.css` 负责呈现 |
-| 离线配置与人工核对 | 见 [使用与维护](../flow/README.md)。`docs/flow/experiment.js` 解析配置与示例抽样，`controls.js` 管理两页状态和链接，`panel.js` 提供参数面板，`preview.js` 读取本地预览。修改内置实验后用 `node docs/flow/build-catalog.cjs` 更新离线快照，回归测试见 `tests/flow-pages.test.cjs` |
-| 模型架构图 | [IP-001](../models/IP-001/index.html) 的 `relay.js::RelayView.describe` 生成调用路径与监督项，`model.js` 关联总图、五通道输入和转置顺序。在 `plans.js` 填写相对流程页的 `architecture` 路径接入第 7 步，同一路径的方案共用切换菜单 |
+| 离线配置与网格 | 见 [使用与维护](../flow/README.md)。`docs/flow/config.js` 校验合并配置，`experiment.js` 映射参数与示例抽样，`grid.js` 检查训练和固定验证网格，`panel.js` 提供手动对齐。修改内置实验或 Schema 后用 `node docs/flow/build-catalog.cjs` 更新离线快照，回归测试见 `tests/flow-pages.test.cjs` |
+| 实验摘要与人工核对 | `docs/flow/controls.js` 管理两页状态和链接，`summary.js` 提供实验摘要、设备表与同标签页参数交接，`records.js` 解析配置和预览文件组合并核对抽样标注，`preview.js` 负责逐列回放。图像仅在本页读取 |
+| 模型架构图 | [IP-001](../models/IP-001/index.html) 的 `relay.js::RelayView.describe` 生成调用路径、共享参数量、投影网格、分量损失和独立推理信息，`model.js` 关联总图、五通道输入和转置顺序。在 `plans.js` 填写相对流程页的 `architecture` 路径接入第 7 步，同一路径的方案共用切换菜单 |
 | 复用架构图组件 | 在 `docs/models/` 下为新方案建页。`shared/page.js::ModelPage.mount` 绑定控件、双向链接与点击展开。`shared/diagrams.js::ModelDrawing` 提供网络图标、特征图、采样掩膜与连线。`operation`、`operationChain`、`residualBlock` 共用算子描述，参数示例见 `IP-001/relay.js` 的 `backbone` 和 `gateLayers`，配套样式在 `shared/style.css` |
 | 改训练或验证选模 | `src/training.py::train_epoch`、`batch_loss`、`src/experiment.py::fit`，按开发患者前景 NRMSE 选择权重 |
 | 推理、评测与配对 | `src/evaluation.py::predict`、`evaluate`，`src/metrics.py::score`、`summarize` 和 `paired_nrmse` |

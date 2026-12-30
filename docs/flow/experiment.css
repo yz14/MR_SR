@@ -230,3 +230,70 @@ button.primary:hover { background: #164e9e; }
   .top .wrap { padding:0; }
   #workflow { gap:10px; }
 }
+
+/* Shared configuration provenance, replay and experiment details */
+.source-note { color: var(--amber); margin-top: 8px; font-size: 13px; }
+.tag.reused { color: #43539d; background: #e7ebfc; }
+.top :disabled, #workflow button:disabled { cursor: default; opacity: .76; }
+@media (min-width: 1231px) and (max-width: 1300px) {
+  #controls { gap: 8px; }
+  #controls .segments span { padding-inline: 5px; }
+  .toolbar-actions { gap: 5px; }
+}
+.dataset-badge, .record-state, .source-badge {
+  padding: 2px 8px; font-size: 12px; font-weight: 600; border-radius: 6px;
+  background: var(--soft); color: var(--muted); overflow-wrap: anywhere;
+}
+.dataset-badge { max-width: min(26vw,310px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source-badge { background: var(--sky); color: var(--blue); }
+.record-state.loaded { color: var(--green); background: var(--mint); }
+.mismatch { padding: 3px 8px; border-radius: 6px; background: var(--honey); color: var(--amber); }
+.settings-actions:has(.form-error:not(:empty)) .config-key { display: none; }
+.settings-actions button { flex-shrink: 0; }
+#align-grid { background: var(--honey); color: var(--amber); border-color: #efd39c; }
+.replay-strip {
+  display: flex; align-items: center; flex-wrap: wrap; font-size: 13px; gap: 5px 12px;
+  margin-top: 10px; border-radius: 9px; background: var(--mint); color: #11664d; padding: 5px 10px;
+}
+.replay-strip small { color: var(--text); font-size: 12px; }
+.replay-strip img { width: 36px; height: 36px; border-radius: 4px; background: var(--ink); object-fit: contain; margin-left: -6px; }
+#exit-replay { margin-left: auto; height: 28px; font-size: 13px; }
+#preview-scroll .replay-pair { display: block; margin-bottom: 6px; padding: 4px 9px; color: var(--blue); font-size: 13px; }
+#preview-scroll th:has(.replay-pair) { min-width: 230px; }
+#preview-scroll .click-pair { cursor: pointer; }
+#preview-scroll .click-pair:hover { outline: 2px solid var(--blue); }
+.experiment-summary h3 { font-size: 15px; color: var(--indigo); margin: 15px 0 7px; }
+.summary-cards { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.summary-cards section { border: 1px solid var(--stroke); background: #f8fafd; border-radius: 10px; padding: 10px 14px; }
+.summary-cards h3 { margin-top: 0; }
+.summary-cards dl { display: grid; grid-template-columns: 7em minmax(0,1fr); gap: 5px 10px; font-size: 13px; }
+.summary-cards dt { color: var(--muted); }
+.summary-cards dd { overflow-wrap: anywhere; }
+.summary-cards .differences { grid-column: 1/-1; background: #fff9ed; border-color: #edd8af; }
+.summary-cards .differences h3 { color: var(--amber); }
+.differences dl { grid-template-columns: repeat(2,7em minmax(0,1fr)); }
+#device-reference { padding: 0 var(--pad) 14px; }
+.device-matrix { overflow: auto; border: 1px solid var(--stroke); border-radius: 9px; }
+.device-matrix table { min-width: 530px; width: 100%; border-spacing: 0; font-size: 13px; color: var(--text); }
+.device-matrix :is(th,td) { text-align: center; padding: 4px 6px; }
+.device-matrix tr:first-child { background: var(--page); }
+.device-matrix tr + tr > * { border-top: 1px solid var(--soft); }
+.device-matrix th:first-child { text-align: left; padding-left: 12px; }
+.device-matrix .selected { color: var(--blue); background: var(--sky); font-weight: 650; }
+@media (max-width: 760px) {
+  .summary-cards { grid-template-columns: minmax(0,1fr); }
+  .summary-cards dl { grid-template-columns: 6em minmax(0,1fr); }
+  .summary-cards section { padding: 9px; }
+  .profile { gap: 6px; min-width: 0; }
+  .profile label { min-width: 0; }
+  .profile button { white-space: nowrap; padding-inline: 7px; font-size: 13px; }
+  .dataset-badge { max-width: 100%; }
+  #workflow .debug-strip .record-state { width: auto; }
+}
+@media (max-width: 700px) {
+  .profile select { width: 0; }
+}
+@media print {
+  .replay-strip img, #exit-replay { display: none; }
+  .summary-cards, .device-matrix { break-inside: avoid; }
+}

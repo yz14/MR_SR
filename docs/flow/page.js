@@ -15,7 +15,7 @@
     item.append(
       element('strong', '', op.name),
       description,
-      element('span', op.kind ? 'tag random' : 'tag', op.kind || '固定')
+      element('span', op.kind ? (op.kind.startsWith('沿用') ? 'tag reused' : 'tag random') : 'tag', op.kind || '固定')
     );
     return item;
   }
@@ -64,6 +64,7 @@
     byId('chunks').textContent = data.onGPU ? '每次 ≤ ' + selection.chunk + ' 层' : '';
     byId('batch-count').textContent = '整例 S 层 → 单批 N ≤ ' + selection.batch;
     byId('cutoff-summary').classList.toggle('random', !!data.randomCut);
+    byId('lift-kind').classList.toggle('reused', !!data.filterTag);
     byId('transform').classList.toggle('disabled', !data.geometryActive);
     byId('adjust-geo').hidden = data.raw;
     byId('geo-steps').hidden = data.raw;
@@ -73,11 +74,14 @@
       const token = ['flip-x','flip-y','rotate-90'][i];
       icon.classList.add(token);
       icon.setAttribute('aria-hidden','true');
-      item.append(icon, element('span','',step.name),element('b','', InPlaneFlow.pct(step.prob)));
+      item.append(icon, element('span','',step.name),element('b','', selection.record ?
+        (step.active ? '已应用' : '未应用') : InPlaneFlow.pct(step.prob)));
       if (step.active) item.append(element('span','sr-only','本例已应用'));
       return item;
     }));
     workflow.querySelector('[data-draw]').hidden = !data.randomized;
+    byId('dataset-badge').title = data.dataset;
+    byId('scale-mode').hidden = !data.scaleMode;
     FlowPreview.update(data);
     byId('crop-step').classList.toggle('active', Boolean(data.patch));
     byId('crop-random').hidden = !data.patch;

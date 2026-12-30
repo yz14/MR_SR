@@ -40,6 +40,24 @@ const RelayView = (() => {
     return calls;
   }
 
+  function parameters(network,adaptive) {
+    const count = op => op.kind === 'conv' ? (BigInt(op.input)*BigInt(op.k)**2n + 1n)*BigInt(op.output) : 0n;
+    const chain = ops => ops.reduce((sum,op) => sum + count(op),0n);
+    const shared = count(network.head) + count(network.tail) + BigInt(network.depth)*chain(network.block);
+    const gate = adaptive ? chain(network.gateLayers) : 0n;
+    return {shared,gate,total:shared + gate};
+  }
+
+  function equations(train,aux,weight) {
+    const rows = train.map(({task,supervised}) => {
+      const terms = supervised.map(name => 'L(' + name + ')');
+      const mean = terms.length === 1 ? terms[0] : '(' + terms.join(' + ') + ') / ' + terms.length;
+      return [task,'Lrec' + (aux ? ' + ' + weight + ' × ' + mean : '')];
+    });
+    rows.push(['合计',train.length === 1 ? 'Lxy' : '(Lx + Ly + Lxy) / 3']);
+    return rows;
+  }
+
   function fusion(id, dual) {
     if (!dual) return {
       label: '单轴直出', weights: '', expression: '', note: '只恢复当前方向，其余残差分量为零。'
@@ -75,25 +93,37 @@ const RelayView = (() => {
     const projection = block
       ? '按轴取块均值并回填。' + sy + ' × ' + sx + ' 块内的残差示例中，深色为正，浅色为负。'
       : (raw ? 'RSS 合成后使用 F 投影。' : '') +
-        (patch ? '窗口 ' + patch + ' · ' : '') + (g.randomCut ? '示例截止 ' : '截止 ') + InPlaneFlow.pct(c) +
+        (patch ? '窗口 ' + patch + ' · ' : '') + (v.record ? '实际截止 ' : g.randomCut ? '示例截止 ' : '截止 ') + InPlaneFlow.pct(c) +
         ' · ' + (dual ? '双轴' : axis === 'x' ? '横轴' : '纵轴') + '低通 ' + range;
     const aux = !raw && v.aux > 0;
     const loss = aux ? '重建 L1 + ' + v.aux + ' × 分量 L1 均值'
       : raw ? '仅重建 L1 · RSS 合成关闭分量监督' : '仅重建 L1';
-    const inferX = axis.includes('x') ? g.baseX : 1;
-    const inferY = axis.includes('y') ? g.baseY : 1;
-    const fullH = Math.ceil(v.height / g.baseY) * g.baseY;
-    const fullW = Math.ceil(v.columns / g.baseX) * g.baseX;
+    const inferX = v.inferAxis.includes('x') ? g.baseX : 1;
+    const inferY = v.inferAxis.includes('y') ? g.baseY : 1;
+    const inferenceCalls = forward(plan.id,v.inferAxis).length;
+    const {height:fullH,columns:fullW} = selection;
+    const count = parameters(network,plan.id === 'adaptive');
+    const passband = block ? '块均值 ' + sy + ' × ' + sx : g.band;
+    const grids = [
+      ['3A · 退化前整图',g.hrSize,raw ? '中心矩形 ' + g.lrSize + (c < 1 ? ' · ' + passband : '') : passband],
+      ['5A · 升网格后',g.hrSize,passband],
+      ['7 · 模型内投影',InPlaneFlow.grid(nh,nw),block ? passband : range],
+      ['8 · 分量真值',aux ? g.hrSize : '关闭',aux ? passband + (patch ? ' → 同窗裁块' : '') : '仅监督重建图']
+    ];
     const applied = InPlaneFlow.transforms.filter((_,i) => g.flips[i]).join(' → ');
     const geometry = raw ? 'K 空间跳过几何增强' :
       applied || (g.geometryActive ? '本例未触发几何增强' : '无几何增强');
     return {
       ...g, network, dual, calls, bands, train, merge, aux, loss, projection, total, joint,
+      grids, equations:equations(train,aux,v.aux),
+      parameterLabel:'参数 ' + count.total.toLocaleString('en-US') + ' · 深度 ' + v.depth,
+      parameterNote:'共享主干 ' + count.shared.toLocaleString('en-US') + ' 个参数' +
+        (count.gate ? '，门控头 ' + count.gate.toLocaleString('en-US') + ' 个参数' : '') + '。含偏置，共享层只计一次。',
       gate:dual && plan.id === 'adaptive',
       model:plan.name,
       summary:'模型前向 1 次 · 共享网络调用 ' + calls.length + ' 次',
       domain:block ? '块内分量示意' : raw ? '幅度图投影示意' : '频域投影示意',
-      shapeTitle:patch ? '训练窗口' : '整图',
+      shapeTitle:(v.record ? '记录' : '示例') + (patch ? '窗口' : '整图'),
       inputShape:InPlaneFlow.shape('N',nh,nw,network.head.input),
       result:'SR = ' + bands.join(' + '),
       context:dual ? 'b + u + v' : 'b',
@@ -104,7 +134,7 @@ const RelayView = (() => {
       targetNote:aux
         ? '分量目标来自 HR。' + (v.dualOnly ? '当前双轴任务中，' : '双轴任务中，') +
           (paths[plan.id].length === 2 ? 'c₁、c₂ 分别对同一个角区目标计算 L1。' : '角区只监督保留的候选。') +
-          (patch ? '辅助目标先在完整 HR 上投影，再同窗裁块。' : '')
+          (patch ? '前向后在完整归一化 HR 上投影，再同窗裁块。' : '')
         : (raw ? '多线圈 RSS 合成是非线性的，训练只比较最终 SR 和 HR。' : '当前辅助权重为 0。'),
       trainSize:patch ? patch + ' × ' + patch + ' 同窗裁块' : '整图 ' + g.hrSize,
       inferInput:'LR ' + InPlaneFlow.grid(fullH/inferY,fullW/inferX),
@@ -116,12 +146,17 @@ const RelayView = (() => {
         (v.clip ? '梯度范数上限 ' + v.clip + '。' : '') + '初始 LR ' + v.lr +
         (v.scheduler === 'none' ? '，固定学习率。' : '，每轮验证后执行 ' + v.scheduler + '。') +
         '旧命令行 --dual-only 只运行 xy，--auxiliary 0 关闭分量监督。',
-      inferSummary:axis + ' · ' + FlowExperiment.showScale(FlowExperiment.scaleKey([inferX,inferY])) +
-        (block ? '' : ' · 截止 ' + InPlaneFlow.pct(v.cutoff)) + ' · Rθ × ' + calls.length,
-      augmentationNote:geometry + ' · ' + (g.noise ? '逐层加噪概率 ' + InPlaneFlow.pct(v.noiseP) : '未加噪'),
-      inputNote: g.modelDevice + ' · ' + g.precision + ' 训练 · ' +
+      inferSummary:FlowExperiment.showScale(FlowExperiment.scaleKey([inferX,inferY])) +
+        (selection.source === 'B' ? ' · 分块平均' : ' · 截止 ' + InPlaneFlow.pct(v.cutoff)),
+      inferCalls:'每批前向 1 次 · Rθ × ' + inferenceCalls,
+      inferNote:(v.record ? '推理尺寸沿用配置示例。' : '') + (v.inferAxis === 'xy' ? '默认按配置双轴验证与推理。' :
+        '单轴仅用于独立推理演示，验证仍用双轴 ' + FlowExperiment.showScale(v.scale) + '。') +
+        '只输入 LR 与采样条件。关闭几何增强、随机退化、噪声和裁块，按整例尺度归一化。分批整图预测，输出回 CPU 拼回整例，再乘回尺度。',
+      augmentationNote:geometry + ' · ' + (v.record ? (g.noise ? '实际 σ = ' + Number(v.record.noise_sigma.toPrecision(6)) : '本层未加噪') :
+        g.noise ? '逐层加噪概率 ' + InPlaneFlow.pct(v.noiseP) : '未加噪'),
+      inputNote: axis + ' · ×' + sx + ' / ×' + sy + ' · ' + g.modelDevice + ' · ' + g.precision + ' 训练 · ' +
         (g.onGPU ? '整例传入 GPU' : g.modelDevice === 'GPU' ? 'CPU 退化后按批传输' : 'CPU 退化')
     };
   }
-  return {describe, backbone};
+  return {describe, backbone, parameters};
 })();
