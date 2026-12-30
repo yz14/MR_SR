@@ -15,12 +15,12 @@ function MapStorage() {
 const docs = path.resolve(__dirname, '../docs');
 const scripts = [
   'flow/catalog', 'flow/config', 'flow/grid', 'flow/experiment', 'flow/pipeline', 'flow/plans',
-  'flow/controls', 'flow/records', 'flow/summary', 'models/IP-001/relay'
+  'flow/controls', 'flow/consistency', 'flow/records', 'flow/summary', 'models/IP-001/relay'
 ].map(file => readFileSync(path.join(docs,file + '.js'), 'utf8'));
 const {FlowExperiment: experiment, FlowPlans: plans, InPlaneFlow: flow, RelayView: relay,
   FlowCatalog: catalog, FlowControls: controls, FlowGrid: grid, FlowConfig: config, FlowRecords: records,
-  FlowSummary: summary} = vm.runInNewContext(
-  scripts.join('\n') + '\n;({FlowExperiment, FlowPlans, InPlaneFlow, RelayView, FlowCatalog, FlowControls, FlowGrid, FlowConfig, FlowRecords, FlowSummary})',
+  FlowSummary: summary, FlowAudit: audit} = vm.runInNewContext(
+  scripts.join('\n') + '\n;({FlowExperiment, FlowPlans, InPlaneFlow, RelayView, FlowCatalog, FlowControls, FlowGrid, FlowConfig, FlowRecords, FlowSummary, FlowAudit})',
   {URLSearchParams,URL,sessionStorage:new MapStorage(),crypto:{randomUUID:()=>'token'}}
 );
 const preset = name => experiment.preset(name,plans);
@@ -331,7 +331,9 @@ test('joint load checks run settings and resume epoch, links omit paths, images 
   const {config:v} = await load(history);
   assert.equal(v.meta.resumed,3);
   await assert.rejects(load({...history,resumed_epoch:6}));
-  await assert.rejects(load({...history,train:{...history.train,batch_size:99}}));
+  const mismatch = await load({...history,train:{...history.train,batch_size:99}});
+  assert.equal(audit.history(mismatch.config)[0].key,'batch');
+  assert.equal(mismatch.config.meta.resumed,undefined);
   const link = {href:'file:///docs/model.html'};
   summary.transfer(link,{...v.meta,root:'private/location',csvRoot:'private/data'},
     {...sample,display_range:[0,1],image:'pixels'});
@@ -358,4 +360,138 @@ test('K-space replay uses CPU degradation, block replay omits frequency and both
   assert.equal(b.flow.degrade[0].name,'分块平均');
   assert.ok(b.model.grids.every(([,size,band]) => size && band.includes('块均值')));
   assert.match(b.flow.evaluation,/截止 100%/); // the current experiment still validates with F
+});
+
+test('raw JSON distinguishes strict integer fields from float fields, even in arrays and overlays', async () => {
+  for (const [group,raw] of [
+    ['training','"batch_size": 1.0'],['degradation','"scale":[2.0,4]'],
+    ['scheduler','"name":"StepLR","step_size": 2e0'],['model','"params":{"depth":3.0}'],
+    ['preprocessing','"patch_size":64.0'],['debug','"input_pairs":1e1'],
+    ['checkpoint','"save_interval":5.0'],['data','"central_slices":3.0']
+  ]) {
+    const rawFile = '{"extends":"baseline.json","' + group + '":{' + raw + '}}';
+    await assert.rejects(experiment.importFiles([file('test.json',rawFile)],plans),new RegExp(group + '.*整数'));
+  }
+  assert.equal(config.parse('{"training":{"gradient_clip":1e0},"optimizer":{"lr":1e-4}}').optimizer.lr,1e-4);
+  assert.equal(config.parse('{"training":{"batch_size":1},"description":"\\\"1.0\\\" { }"}').training.batch_size,1);
+  assert.equal(config.parse('{"training":{"batch_size":1.0}}',false).training.batch_size,1);
+});
+
+test('mixed_precision true follows device changes while explicit precision remains explicit', () => {
+  const make = (device,mixed_precision) => experiment.project({...catalog.baseline,runtime:{device,mixed_precision}},plans);
+  const cpu = make('cpu',true);
+  assert.equal(cpu.precision,'bf16');
+  for (const next of ['gpu','batch']) {
+    const gpu = experiment.execution(cpu,next);
+    assert.equal(gpu.precision,'fp16');
+    assert.equal(gpu.modelPolicy,next === 'gpu');
+    assert.equal(experiment.execution(gpu,'cpu').precision,'bf16');
+    assert.equal(experiment.execution(make('cpu','bf16'),next).precision,'bf16');
+    assert.equal(experiment.execution(make('cpu',false),next).precision,'fp32');
+  }
+  assert.throws(() => experiment.execution(make('cuda:0','fp16'),'cpu'),/FP16/);
+  const explicit = experiment.execution(cpu,'cpu','bf16');
+  assert.equal(explicit.autoPrecision,false);
+  assert.equal(experiment.execution(explicit,'gpu').precision,'bf16');
+});
+
+test('cutoff presentation preserves a one-bin distinction in full and model grids', () => {
+  const a = view({cutoff:0.875});
+  const b = view({cutoff:0.8750001});
+  assert.equal(a.flow.band,'−55～+55');
+  assert.equal(b.flow.band,'−56～+56');
+  assert.match(a.model.projection,/−13～\+13/);
+  assert.match(b.model.projection,/−14～\+14/);
+  assert.match(b.model.boundary,/0\.8750001/);
+  assert.match(b.flow.cutoffText,/87\.50001%/);
+  assert.match(b.model.inferSummary,/87\.50001%/);
+  assert.equal(flow.cutoffLabel(0.9),'90%');
+  assert.equal(flow.cutoffLabel(1e-8,[[256,2]]),'0.000001%');
+  assert.match(view({range:[0.8750001,0.8750001]}).model.projection,/87\.50001%/);
+});
+
+test('fixed, swapped and isotropic random case operators constrain both crop axes even for x only', () => {
+  const v = {...baseline,scale:'2x4',flipX:1,rotate:1,range:[0.8,1]};
+  const bad = {...sample,crop_xy:[4,2]};
+  assert.equal(records.validate(bad).task,'x');
+  assert.ok(!records.compatible(bad,v));
+  assert.equal(audit.pair(bad,v)[0].key,'offset');
+  assert.ok(records.compatible({...bad,crop_xy:[4,4]},v));
+  assert.equal(grid.caseScale({...v,swap:true,scale:'4x2'},{...bad,scale_mode:'swapped'}).join(),'2,4');
+  const swapped = {...bad,scale_mode:'swapped'};
+  assert.ok(!records.compatible(swapped,{...v,swap:true,scale:'4x2'}));
+  const random = {...bad,scale_mode:'random',scale_xy:[4,1],lr_hw:[320,64]};
+  assert.ok(!records.compatible(random,{...v,scales:[2,4]}));
+  const f = view({record:sample},v).flow;
+  assert.equal(f.caseScale.join(),'2,4');
+  assert.match(f.cropNotes.flat().join(),/2, 4.*2, 1.*0, 4, …, 256/);
+  assert.match(f.degrade.at(-1).detail,/归一化前.*σ \/ s/);
+  assert.match(view({record:sample},v).model.augmentationNote,/归一化前/);
+});
+
+function trainingDetails() {
+  return {
+    train_patients:['private-id'],val_patients:['private-scan'],
+    datasets:['IXI'],modalities:['T1'],device:'cpu',
+    model:{name:'ip001',width:4,depth:1},sampling:{family:'F',sx:2,sy:2,phase:0},
+    train:{seed:28,epochs:1,batch_size:1,lr:0.0001,patch:null,dual_only:false,auxiliary:0.1,
+      central:3,noise_max:0.01,train_scales:[],swap_axes:false,noise_probability:0.5,
+      random_cutoff:[0.8,1],online:{flip_x:1,flip_y:0,rotate90:0.5,device:'cpu',chunk_slices:8}}
+  };
+}
+test('training audit reports exact expected/recorded differences even when all preview draws are possible', async () => {
+  const details = trainingDetails();
+  const {config:v} = await records.load([file('training.json',{details,epochs:[]}),
+    file('input_preview.json',catalog.input_preview)],plans);
+  assert.equal(audit.history(v).length,0);
+  assert.doesNotMatch(JSON.stringify(v.meta),/private|patients/);
+  const changed = {...v,central:1,noiseP:1,aux:0,range:[0.8,0.999],device:'batch'};
+  const diffs = audit.history(changed);
+  assert.equal(diffs.map(x=>x.key).sort().join(),'aux,central,device,noiseP,range');
+  assert.equal(diffs.find(x=>x.key==='central').expected,'1');
+  assert.equal(diffs.find(x=>x.key==='central').actual,'3');
+  assert.ok(diffs.every(x=>x.from==='training.json'));
+  const altered = {...v,scale:'2x4',scales:[2,4],cutoff:0.9,flipX:0,flipY:1,rotate:0,
+    noiseMin:0.002,noiseMax:0.02,modelPolicy:true,chunk:2,dualOnly:true,kernel:5,residual:0.3,
+    meta:{...v.meta,datasets:['Other'],modality:'T2'}};
+  assert.equal(audit.history(altered).map(x=>x.key).sort().join(),
+    'chunk,cutoff,datasets,dualOnly,flipX,flipY,kernel,modality,noiseMax,noiseMin,policy,residual,rotate,scale,scales');
+  assert.equal(audit.history({...v,source:'K',meta:{...v.meta,modality:null}}).length,0);
+  const link = {href:'file:///docs/flow.html'};
+  summary.transfer(link,v.meta,null);
+  const next = summary.receive(new URL(link.href).searchParams);
+  assert.equal(audit.history({...changed,meta:next.meta}).length,5);
+  assert.doesNotMatch(link.href,/IXI|noise|private|T1/);
+});
+
+test('missing optional run fields use the serialized defaults, custom runtime paths do not leak', () => {
+  const details = trainingDetails();
+  for (const k of ['online','noise_min','noise_probability','random_cutoff']) delete details.train[k];
+  const v = {...preset('input_preview'),range:null,noiseP:1,rotate:0,flipX:0};
+  v.meta = {...v.meta,...audit.snapshot(details)};
+  assert.equal(audit.history(v).length,0);
+  assert.equal(audit.history({...v,rotate:0.3}).at(0).key,'rotate');
+  assert.throws(() => audit.snapshot({train:{}}));
+  assert.throws(() => audit.snapshot({...details,train:{...details.train,lr:null}}));
+  const {run} = audit.snapshot({...details,model:{name:'ip001'}});
+  assert.equal(run.width,32);
+  assert.equal(run.depth,4);
+  const rendered = view({meta:{...baseline.meta,root:'custom/path'}}).flow;
+  assert.match(rendered.setupNotes[0][1],/custom\/path\/数据集名/);
+  assert.match(rendered.setupNotes[0][1],/每轮.*打乱/);
+  assert.match(rendered.batchNotes.flat().join(),/共享本批切片索引/);
+});
+
+test('replay mismatch reports include per-column provenance and batch window checks', () => {
+  const data = {...report,labels:['a','b'],pairs:[sample,{...sample,crop_xy:[16,24]}]};
+  const v = {...baseline,flipX:1,rotate:1,range:[0.8,1],pairs:2};
+  const diffs = audit.preview(data,v);
+  assert.equal(diffs.length,1);
+  assert.equal(diffs[0].key,'shared');
+  assert.match(diffs[0].from,/第 2 列/);
+  const off = audit.preview(data,{...v,noiseP:0});
+  assert.equal(off.find(x=>x.key==='noise').columns.join(),'1,2');
+  assert.equal(view({source:'B'}).model.jointTarget,'双向残差');
+  assert.match(view({source:'B'}).model.targetNote,/双向残差/);
+  assert.match(view().model.inferNote,/FP32.*--spacing/);
 });

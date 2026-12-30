@@ -90,10 +90,11 @@ const RelayView = (() => {
     const total = train.reduce((sum, task) => sum + task.count, 0);
     const bands = dual ? ['b','u','v','c'] : ['b',calls[0].key];
     const joint = block ? '双向' : '角区';
+    const jointTarget = block ? '双向残差' : '角区';
     const projection = block
       ? '按轴取块均值并回填。' + sy + ' × ' + sx + ' 块内的残差示例中，深色为正，浅色为负。'
       : (raw ? 'RSS 合成后使用 F 投影。' : '') +
-        (patch ? '窗口 ' + patch + ' · ' : '') + (v.record ? '实际截止 ' : g.randomCut ? '示例截止 ' : '截止 ') + InPlaneFlow.pct(c) +
+        (patch ? '窗口 ' + patch + ' · ' : '') + (v.record ? '实际截止 ' : g.randomCut ? '示例截止 ' : '截止 ') + g.cutoffLabel +
         ' · ' + (dual ? '双轴' : axis === 'x' ? '横轴' : '纵轴') + '低通 ' + range;
     const aux = !raw && v.aux > 0;
     const loss = aux ? '重建 L1 + ' + v.aux + ' × 分量 L1 均值'
@@ -114,7 +115,7 @@ const RelayView = (() => {
     const geometry = raw ? 'K 空间跳过几何增强' :
       applied || (g.geometryActive ? '本例未触发几何增强' : '无几何增强');
     return {
-      ...g, network, dual, calls, bands, train, merge, aux, loss, projection, total, joint,
+      ...g, network, dual, calls, bands, train, merge, aux, loss, projection, total, joint, jointTarget,
       grids, equations:equations(train,aux,v.aux),
       parameterLabel:'参数 ' + count.total.toLocaleString('en-US') + ' · 深度 ' + v.depth,
       parameterNote:'共享主干 ' + count.shared.toLocaleString('en-US') + ' 个参数' +
@@ -129,13 +130,14 @@ const RelayView = (() => {
       context:dual ? 'b + u + v' : 'b',
       mergeNote:merge.note,
       boundary:block ? 'Pₓ 在每一行内按相邻列分组，Pᵧ 在每一列内按相邻行分组。求均值后回填到组内每个像素。'
-        : 'Pₓ、Pᵧ 沿对应轴做 FFT → 保留 2 × 倍率 × |k| < 轴长 × ' + Number(c.toFixed(6)) + ' 的频点 → IFFT 取实部。' +
+        : 'Pₓ、Pᵧ 沿对应轴做 FFT → 保留 2 × 倍率 × |k| < 轴长 × ' + c + ' 的频点 → IFFT 取实部。' +
           (patch ? '整图升网格使用 ' + g.band + '，模型内部投影按裁块网格重算。' : ''),
       targetNote:aux
         ? '分量目标来自 HR。' + (v.dualOnly ? '当前双轴任务中，' : '双轴任务中，') +
-          (paths[plan.id].length === 2 ? 'c₁、c₂ 分别对同一个角区目标计算 L1。' : '角区只监督保留的候选。') +
+          (paths[plan.id].length === 2 ? 'c₁、c₂ 分别对同一个' + jointTarget + '目标计算 L1。' :
+            jointTarget + '只监督保留的候选。') +
           (patch ? '前向后在完整归一化 HR 上投影，再同窗裁块。' : '')
-        : (raw ? '多线圈 RSS 合成是非线性的，训练只比较最终 SR 和 HR。' : '当前辅助权重为 0。'),
+        : (raw ? 'RSS 合成是非线性的，训练只比较最终 SR 和 HR。' : '当前辅助权重为 0。'),
       trainSize:patch ? patch + ' × ' + patch + ' 同窗裁块' : '整图 ' + g.hrSize,
       inferInput:'LR ' + InPlaneFlow.grid(fullH/inferY,fullW/inferX),
       inferOutput:'SR ' + InPlaneFlow.grid(fullH,fullW),
@@ -147,12 +149,13 @@ const RelayView = (() => {
         (v.scheduler === 'none' ? '，固定学习率。' : '，每轮验证后执行 ' + v.scheduler + '。') +
         '旧命令行 --dual-only 只运行 xy，--auxiliary 0 关闭分量监督。',
       inferSummary:FlowExperiment.showScale(FlowExperiment.scaleKey([inferX,inferY])) +
-        (selection.source === 'B' ? ' · 分块平均' : ' · 截止 ' + InPlaneFlow.pct(v.cutoff)),
+        (selection.source === 'B' ? ' · 分块平均' : ' · 截止 ' +
+          InPlaneFlow.cutoffLabel(v.cutoff,[[fullW,inferX],[fullH,inferY]])),
       inferCalls:'每批前向 1 次 · Rθ × ' + inferenceCalls,
       inferNote:(v.record ? '推理尺寸沿用配置示例。' : '') + (v.inferAxis === 'xy' ? '默认按配置双轴验证与推理。' :
         '单轴仅用于独立推理演示，验证仍用双轴 ' + FlowExperiment.showScale(v.scale) + '。') +
-        '只输入 LR 与采样条件。关闭几何增强、随机退化、噪声和裁块，按整例尺度归一化。分批整图预测，输出回 CPU 拼回整例，再乘回尺度。',
-      augmentationNote:geometry + ' · ' + (v.record ? (g.noise ? '实际 σ = ' + Number(v.record.noise_sigma.toPrecision(6)) : '本层未加噪') :
+        '验证与推理使用 FP32。仅输入 LR 与采样条件，独立推理的 --spacing 填目标 HR 的横、纵间距。关闭增强、随机退化和裁块，整例归一化后分批整图预测，回 CPU 拼接并恢复原强度。',
+      augmentationNote:geometry + ' · ' + (v.record ? (g.noise ? 'LR 加噪 σ = ' + Number(v.record.noise_sigma.toPrecision(6)) + '（归一化前）' : '本层未加噪') :
         g.noise ? '逐层加噪概率 ' + InPlaneFlow.pct(v.noiseP) : '未加噪'),
       inputNote: axis + ' · ×' + sx + ' / ×' + sy + ' · ' + g.modelDevice + ' · ' + g.precision + ' 训练 · ' +
         (g.onGPU ? '整例传入 GPU' : g.modelDevice === 'GPU' ? 'CPU 退化后按批传输' : 'CPU 退化')

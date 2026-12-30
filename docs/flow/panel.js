@@ -28,7 +28,7 @@ const FlowPanel = (() => {
     ['执行与预览', [
       ['device','训练 / 退化设备',{cpu:'CPU / CPU',batch:'GPU / CPU',gpu:'GPU / GPU'}],
       ['chunk','GPU 每次退化层数'],['batch','每批层数 N'],['prefetch','CPU 预读下一例',['关闭','开启']],
-      ['pairs','Debug 对数 · 0 关闭'],['precision','训练精度',{fp32:'FP32',fp16:'FP16',bf16:'BF16'}],
+      ['pairs','Debug 对数 · 0 关闭'],['precision','训练精度',{fp32:'FP32',auto:'自动混合精度',fp16:'FP16',bf16:'BF16'}],
       ['central','中央层数','optional','留空取整例'],['epochs','训练轮数']
     ]],
     ['主干与训练', [
@@ -97,6 +97,13 @@ const FlowPanel = (() => {
     dialog.append(title,hint,form);
     document.body.append(dialog);
     let current;
+    const deviceInput = form.elements.namedItem('device');
+    const precisionInput = form.elements.namedItem('precision');
+    function showAutomatic() {
+      precisionInput.querySelector('option[value="auto"]').textContent = '自动 → ' +
+        (deviceInput.value === 'cpu' ? 'BF16' : 'FP16');
+    }
+    deviceInput.onchange = showAutomatic;
     function read() {
       const v = {...current};
       for (const {key,input,kind} of controls) {
@@ -111,9 +118,8 @@ const FlowPanel = (() => {
         else if (Array.isArray(kind)) v[key] = s === '1';
         else v[key] = typeof kind === 'object' ? s : Number(s);
       }
-      if (v.device !== current.device) v.modelPolicy = v.device === 'gpu';
       if (v.dualOnly) v.task = 'xy';
-      return v;
+      return FlowExperiment.execution({...v,device:current.device},v.device,v.precision);
     }
     align.onclick = () => {
       try {
@@ -149,6 +155,8 @@ const FlowPanel = (() => {
         input.disabled = (v.source === 'K' && ['flipX','flipY','rotate','chunk'].includes(key)) ||
           (v.source === 'B' && ['cutoff','range'].includes(key));
       }
+      if (v.autoPrecision) precisionInput.value = 'auto';
+      showAutomatic();
       dialog.showModal();
       groups.scrollTop = 0;
       if (focus) form.elements.namedItem(focus)?.focus();

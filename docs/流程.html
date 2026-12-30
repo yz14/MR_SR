@@ -17,6 +17,7 @@
   <script defer src="flow/plans.js"></script>
   <script defer src="flow/controls.js"></script>
   <script defer src="flow/summary.js"></script>
+  <script defer src="flow/consistency.js"></script>
   <script defer src="flow/records.js"></script>
   <script defer src="models/shared/diagrams.js"></script>
   <script defer src="flow/preview.js"></script>
@@ -158,12 +159,16 @@
       <dl class="notes" data-notes="liftNotes"></dl>
     </details>
 
-    <section class="strip" id="crop-step" aria-label="裁块">
-      <h2 class="heading"><b>6</b>同窗口裁块</h2>
-      <span class="tag random" id="crop-random" data-text="cropKind"></span>
-      <span class="lead" data-text="cropText"></span>
-      <code data-text="baseShape"></code>
-    </section>
+    <details id="crop-step">
+      <summary class="strip">
+        <span class="heading"><b>6</b>同窗口裁块</span>
+        <span class="tag random" id="crop-random" data-text="cropKind"></span>
+        <span class="lead" data-text="cropText"></span>
+        <code data-text="baseShape"></code>
+        <span class="more">对齐规则<svg aria-hidden="true"><use href="#chevron"/></svg></span>
+      </summary>
+      <dl class="notes" data-notes="cropNotes"></dl>
+    </details>
     <section class="debug-strip" id="debug-step">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="4"/></svg>
       <strong>人工核对</strong>

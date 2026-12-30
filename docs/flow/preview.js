@@ -4,13 +4,58 @@ const FlowPreview = (() => {
   const id = key => document.getElementById(key);
   const {element} = FlowControls;
   let view, local;
-  let api;
+  let api, differences = [];
   function signature(v) {
     const {task,draw,inferAxis, ...settings} = v;
     return JSON.stringify(settings);
   }
   function changed() {
-    return local && (local.signature !== signature(api.current()) || !FlowRecords.fitsReport(local,api.current()));
+    return differences.length > 0 || !!local && local.signature !== signature(api.current());
+  }
+  function renderChecks(target,v) {
+    target.replaceChildren();
+    const hasRun = !!(v.meta.run || local?.run);
+    if (!differences.length && !hasRun && !local) return;
+    if (differences.length) {
+      const panel = element('details','audit-issues');
+      panel.open = true;
+      const title = element('summary','', '核对发现 ' + differences.length + ' 项差异');
+      const viewport = element('div','audit-scroll');
+      const table = element('table');
+      const head = table.createTHead().insertRow();
+      for (const label of ['核对项','配置 / 预期','记录值','来源']) head.append(element('th','',label));
+      const body = table.createTBody();
+      for (const item of differences) {
+        const tr = body.insertRow();
+        tr.dataset.field = item.key;
+        for (const value of [item.label,item.expected,item.actual,item.from]) tr.append(element('td','',value));
+      }
+      viewport.append(table);
+      panel.append(title,viewport);
+      target.append(panel);
+    }
+    const message = differences.length ? (local?.pairs || view.v.record ?
+      '回放使用记录中的输入，模型与训练设置沿用当前配置。' : '当前展示沿用配置。请核对所选训练记录。') :
+      changed() ? '载入预览后已切换配置或调整演示，建议重新选择对应文件。' :
+      hasRun ? 'training.json 的可比字段与当前设置相符。' :
+      local?.pairs ? '已核对预览可见的处理参数。' : '仅凭 HTML 无法核对完整处理参数。';
+    target.append(element('p','audit-note',message + (hasRun ?
+      '记录未涵盖所有优化器、调度器和精度设置。' : '可同时选择配置和 training.json 加强核对。') +
+      (hasRun && local && !local.pairs ? '仅凭 HTML 无法核对完整处理参数。' : '') +
+      '文件缺少统一运行标识，无法据此确认同源。'));
+  }
+  function checkSources(data) {
+    const v = api.current();
+    differences = FlowAudit.history(v);
+    if (local?.run && local.run !== v.meta.run)
+      differences.push(...FlowAudit.history(v,local.run).map(item => ({...item,from:'原预览的 training.json'})));
+    if (local) differences.push(...FlowAudit.preview(local,v));
+    else if (data.v.record) differences.push(...FlowAudit.pair(data.v.record,v));
+    const alert = id('audit-alert');
+    alert.hidden = !differences.length;
+    alert.textContent = '发现 ' + differences.length + ' 项记录差异 · 查看详情';
+    renderChecks(id('summary-checks'),v);
+    renderChecks(id('preview-checks'),v);
   }
   function state() {
     if (!local && view.v.record) return '回放参数 · 未载入图像';
@@ -105,6 +150,7 @@ const FlowPreview = (() => {
 
   function update(data) {
     view = data;
+    checkSources(data);
     const active = !!data.v.pairs;
     const badge = id('record-status');
     badge.textContent = state();
@@ -115,7 +161,7 @@ const FlowPreview = (() => {
     if (p) {
       const i = local?.pairs?.indexOf(p) ?? -1;
       const info = element('span','',p.task + ' · ×' + p.scale_xy.join(' / ×') + ' · ' +
-        'spacing ' + p.spacing_xy.join(' / ') + ' · ' + p.degradation_device + ' · s = ' + Number(p.normalization.toPrecision(6)));
+        'spacing ' + p.spacing_xy.join(' / ') + '（单位未记录）' + ' · ' + p.degradation_device + ' · s = ' + Number(p.normalization.toPrecision(6)));
       const leave = element('button','','退出回放');
       leave.id = 'exit-replay';
       leave.onclick = () => api.play(null);
@@ -151,7 +197,11 @@ const FlowPreview = (() => {
     const banner = element('div','replay-strip');
     banner.id = 'replay-strip';
     banner.hidden = true;
-    document.querySelector('.top .wrap').append(banner);
+    const alert = element('button','audit-alert');
+    alert.id = 'audit-alert';
+    alert.hidden = true;
+    alert.onclick = () => id('summary-button').click();
+    document.querySelector('.top .wrap').append(alert,banner);
     const dialog = element('dialog');
     dialog.id = 'preview-dialog';
     dialog.setAttribute('aria-labelledby','preview-title');
@@ -163,7 +213,7 @@ const FlowPreview = (() => {
       <input type="file" hidden multiple accept=".json,.html" id="preview-files">
       <button type="button" id="close-preview" aria-label="关闭预览">关闭</button>
     </div>
-    <p class="preview-guide">选择 input_preview.html 看图，选择 input_preview.json 回放实际参数。可与 config_resolved.json 一起多选。页面仅在本地读取并核对可比字段。</p>
+    <p class="preview-guide">选择 input_preview.html 看图，选择 input_preview.json 回放实际参数。同时选中 config_resolved.json 和 training.json 可核对实验配置。文件仅在本地读取。</p>
     <div id="preview-error" role="alert"></div>
     <div class="preview-head">
       <strong id="preview-status"></strong>
@@ -171,6 +221,7 @@ const FlowPreview = (() => {
       <label id="delta-toggle"><input type="checkbox" id="delta"> 绝对差 ×4</label>
       <button type="button" id="clear-preview" hidden>移除本地记录</button>
     </div>
+    <div id="preview-checks"></div>
     <div id="preview-scroll"></div>
     <p id="preview-note"></p>
     <p class="preview-guide">采样点位于模型前向之前。首个实际训练轮次内独立抽样，首批可查看，轮末定稿。只复制入选的图像对到 CPU，不改变训练随机序列。</p>`;
@@ -192,7 +243,7 @@ const FlowPreview = (() => {
     };
   }
   function attach(report,withConfig) {
-    local = {...report,signature:signature(api.current()),withConfig};
+    local = {...report,signature:signature(api.current()),withConfig,run:withConfig ? api.current().meta.run : null};
     id('delta').checked = id('actual').checked = false;
     update(view);
   }

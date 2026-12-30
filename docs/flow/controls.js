@@ -82,7 +82,7 @@ const FlowControls = (() => {
     const presets = picker('experiment',{label:'实验', options},options[0][0]);
     const menu = presets.querySelector('select');
     const open = element('button','load-config','载入 JSON');
-    open.title = '推荐 config_resolved.json。可多选父子配置，或附带 input_preview.json 和 input_preview.html。';
+    open.title = '推荐 config_resolved.json，也可选父子配置。可同时载入 training.json、input_preview.json 和 input_preview.html 核对记录。';
     const file = element('input');
     file.type = 'file';
     file.id = 'config-files';
@@ -202,14 +202,11 @@ const FlowControls = (() => {
     plans.onchange = controls.onchange = event => {
       const {name,value} = event.target;
       const next = {...v,[event.target === plans ? 'model' : name]:value};
-      if (name === 'device') {
-        next.modelPolicy = value === 'gpu';
-        if (value === 'cpu' && next.precision === 'fp16') next.precision = 'fp32';
-      }
       if (name === 'scale' && value.startsWith('fixed')) {
         next.scales = []; next.swap = false; next.scale = value.slice(5);
       }
-      try { draw(next); } catch (err) { draw(v); warn(err); }
+      try { draw(name === 'device' ? FlowExperiment.execution(v,value) : next); }
+      catch (err) { draw(v); warn(err); }
     };
     controls.onsubmit = event => event.preventDefault();
     if (infer) infer.onchange = () => draw({...v,inferAxis:infer.value},record);

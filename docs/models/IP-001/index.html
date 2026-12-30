@@ -17,6 +17,7 @@
   <script defer src="../../flow/plans.js"></script>
   <script defer src="../../flow/controls.js"></script>
   <script defer src="../../flow/summary.js"></script>
+  <script defer src="../../flow/consistency.js"></script>
   <script defer src="../../flow/records.js"></script>
   <script defer src="../shared/page.js"></script>
   <script defer src="../shared/diagrams.js"></script>
@@ -130,7 +131,7 @@
           <div id="channels"></div>
           <dl class="channel-guide">
             <div><dt>图像</dt><dd>归一化的 LR 升到目标尺寸得到底图 b。<span id="relay-note">接力时只替换这一通道。</span></dd></div>
-            <div><dt>间距图</dt><dd><b>dₓ、dᵧ</b> 分别表示 HR 的横向、纵向 spacing，本例取 <span class="dim" id="spacing-x"></span> 和 <span class="dim" id="spacing-y"></span>。<span id="transform-info"></span>各自乘以对应倍率，得到 LR 间距，分别填满两张图。</dd></div>
+            <div><dt>间距图</dt><dd><b>dₓ、dᵧ</b> 分别表示 HR 的横向、纵向 spacing。<span id="spacing-source"></span><span class="dim" id="spacing-x"></span> 和 <span class="dim" id="spacing-y"></span>。<span id="transform-info"></span>各自乘以对应倍率，得到 LR 间距，分别填满两张图。</dd></div>
             <div><dt>位置掩膜</dt><dd>蓝格和橙格为 1，灰格为 0。<span id="mask-rule"></span>掩膜只提供位置，不与图像或特征相乘。</dd></div>
           </dl>
         </div>

@@ -247,6 +247,35 @@ button.primary:hover { background: #164e9e; }
 .dataset-badge { max-width: min(26vw,310px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .source-badge { background: var(--sky); color: var(--blue); }
 .record-state.loaded { color: var(--green); background: var(--mint); }
+.top .audit-alert { display: inline-flex; margin-top: 8px; height: 29px; background: #fff5e3;
+  font-size: 13px; color: var(--amber); border-color: #ecc88e; font-weight: 600; }
+.audit-issues { border: 1px solid #e8c693; background: #fff8ed; border-radius: 9px; margin-top: 10px; }
+.audit-issues summary { display: list-item; list-style: revert; cursor: pointer; color: var(--amber);
+  padding: 7px 12px; font-size: 14px; font-weight: 650; }
+.audit-issues summary::-webkit-details-marker { display: inline; }
+.audit-scroll { overflow: auto; max-height: min(25dvh,220px); border-radius: 0 0 9px 9px; }
+.audit-scroll table { width: 100%; font-size: 13px; text-align: left; border-spacing: 0;
+  background: white; table-layout: fixed; color: var(--text); }
+.audit-scroll :is(th,td) { padding: 6px 12px; border-top: 1px solid #f0e7dc; overflow-wrap: anywhere; }
+.audit-scroll th { position: sticky; top: 0; background: #fff8ed; color: #71502a; }
+.audit-scroll td:first-child { font-weight: 600; color: var(--ink); }
+.audit-scroll td:nth-child(3) { color: #a43a19; font-weight: 600; }
+.audit-scroll td:last-child { color: var(--muted); font-size: 12px; }
+dialog .audit-note { font-size: 12px; margin: 7px 0 10px; }
+@media (max-width: 540px) {
+  .audit-scroll { max-height: 32dvh; }
+  .audit-scroll :is(table,tbody) { display: block; }
+  .audit-scroll thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .audit-scroll tbody tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+    border-top: 1px solid #f0e7dc; padding: 7px 10px; gap: 4px 8px; }
+  .audit-scroll td { padding: 0; font-size: 13px; border: 0; }
+  .audit-scroll td:last-child { grid-area: 1 / 2; text-align: right; align-self: center; }
+  .audit-scroll td:nth-child(2)::before, .audit-scroll td:nth-child(3)::before {
+    display: block; font-size: 12px; color: var(--muted); font-weight: 400;
+  }
+  .audit-scroll td:nth-child(2)::before { content: "配置 / 预期"; }
+  .audit-scroll td:nth-child(3)::before { content: "记录值"; }
+}
 .mismatch { padding: 3px 8px; border-radius: 6px; background: var(--honey); color: var(--amber); }
 .settings-actions:has(.form-error:not(:empty)) .config-key { display: none; }
 .settings-actions button { flex-shrink: 0; }

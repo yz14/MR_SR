@@ -64,6 +64,7 @@
     byId('chunks').textContent = data.onGPU ? '每次 ≤ ' + selection.chunk + ' 层' : '';
     byId('batch-count').textContent = '整例 S 层 → 单批 N ≤ ' + selection.batch;
     byId('cutoff-summary').classList.toggle('random', !!data.randomCut);
+    byId('cutoff-summary').title = data.block ? '' : '计算使用的完整截止比例 c = ' + data.c;
     byId('lift-kind').classList.toggle('reused', !!data.filterTag);
     byId('transform').classList.toggle('disabled', !data.geometryActive);
     byId('adjust-geo').hidden = data.raw;

@@ -45,7 +45,7 @@ const FlowRecords = (() => {
     return {labels,images,epoch,seen,final:html.includes('本轮抽样完成')};
   }
   function readRecords(raw) {
-    const {pairs,epoch,seen,final} = JSON.parse(raw);
+    const {pairs,epoch,seen,final} = FlowConfig.parse(raw,false);
     assert(Array.isArray(pairs) && pairs.length && pairs.length<=64 && positive(epoch) &&
       integer(seen) && seen >= pairs.length && typeof final === 'boolean');
     pairs.forEach(validate);
@@ -61,8 +61,9 @@ const FlowRecords = (() => {
         '第 ' + p.step + ' 批 · ' + p.degradation_device,
       p.geometry.map(k => names[ops.indexOf(k)]).join(' → ') || '无几何变换',
       (p.source === 'kspace' ? '复数 K → RSS' : p.family) +
-        (p.cutoff === null ? '' : (p.random_cutoff ? ' · 随机截止 ' : ' · 截止 ') + pct(p.cutoff)),
-      p.noise_sigma ? 'σ ' + pct(p.noise_relative) + ' × 峰值' : '未加噪',
+        (p.cutoff === null ? '' : (p.random_cutoff ? ' · 随机截止 ' : ' · 截止 ') + p.cutoff),
+      p.noise_sigma ? 'σ（归一化前）' + Number(p.noise_sigma.toPrecision(6)) +
+        ' · ' + pct(p.noise_relative) + ' × 峰值' : '未加噪',
       'LR ' + p.lr_hw.join(' × ') + ' → ' + p.input_hw.join(' × '),
       p.crop_xy ? '裁块 (x, y) = ' + p.crop_xy.join(', ') : '整图',
       'HR spacing (x, y) = ' + p.spacing_xy.join(', '),
@@ -105,8 +106,11 @@ const FlowRecords = (() => {
         assert(!html);
         html = readReport(await file.text());
       } else if (/^training\.json$/i.test(file.name)) {
-        const data = FlowConfig.parse(await file.text());
-        if (data.details && Array.isArray(data.epochs)) history = data.details;
+        const data = FlowConfig.parse(await file.text(),false);
+        if (data.details && Array.isArray(data.epochs)) {
+          assert(!history,'一次只能载入一份 training.json。');
+          history = FlowAudit.snapshot(data.details);
+        }
         else configs.push(file);
       } else if (/^input_preview\.json$/i.test(file.name) || requirePreview) {
         const raw = await file.text();
@@ -119,18 +123,10 @@ const FlowRecords = (() => {
     if (requirePreview) assert(report,'请选择 input_preview.html 或含实际抽样参数的 input_preview.json。');
     const config = configs.length ? await FlowExperiment.importFiles(configs,available) : null;
     if (history) {
-      const {model:m,train:t,sampling:s} = history;
-      assert(config && m?.name === config.model && m.width === config.width && m.depth === config.depth &&
-        (m.kernel_size ?? 3) === config.kernel && (m.residual_scale ?? 0.1) === config.residual &&
-        t?.seed?.toString() === config.meta.seed && t.epochs === config.epochs && t.batch_size === config.batch &&
-        (t.patch ?? 0) === +config.patch && t.dual_only === config.dualOnly && t.lr === config.lr &&
-        s?.family === config.source && FlowExperiment.scaleKey([s.sx,s.sy]) === config.scale &&
-        (s.cutoff ?? 1) === config.cutoff,
-        '请同时选择同一运行的 config_resolved.json 和 training.json。');
-      if (history.resumed_epoch != null) {
-        assert(config.meta.resume && integer(history.resumed_epoch) && history.resumed_epoch < config.epochs);
-        config.meta.resumed = history.resumed_epoch;
-      }
+      assert(config,'请同时选择对应的实验配置与 training.json。');
+      config.meta.run = history.run;
+      if (config.meta.resume && !FlowAudit.history(config).length && history.resumed != null)
+        config.meta.resumed = history.resumed;
     }
     assert(config || report);
     return {config,report};
@@ -148,28 +144,7 @@ const FlowRecords = (() => {
     return {x,y,H:p.lr_hw[0]*y,W:p.lr_hw[1]*x,baseX,baseY,flips:ops.map(k=>p.geometry.includes(k)),
       swapped:p.scale_mode === 'swapped',variableScale:p.scale_mode !== 'fixed',randomized:false,cutoff:p.cutoff ?? 1};
   }
-  function compatible(p,v) {
-    const [x,y] = FlowExperiment.scalePair(v.scale);
-    const factors = p.scale_mode === 'swapped' ? [y,x] : [x,y];
-    const scales = p.scale_xy.filter(n=>n>1);
-    if (p.family !== (v.source === 'B' ? 'B':'F') || v.source === 'K' && p.source !== 'kspace' ||
-        v.dualOnly && p.task !== 'xy' ||
-        +v.patch !== (p.crop_xy ? p.input_hw[0] : 0)) return false;
-    if (v.scales.length ? !scales.every(n => v.scales.includes(n)) || new Set(scales).size>1 :
-        p.scale_xy.some((n,i)=>n>1 && n!==factors[i])) return false;
-    if (p.scale_mode === 'swapped' && !v.swap || (p.scale_mode === 'random') !== !!v.scales.length) return false;
-    if (p.family === 'F' && (p.random_cutoff !== !!v.range ||
-        (v.range ? p.cutoff < v.range[0] || p.cutoff > v.range[1] : p.cutoff !== v.cutoff))) return false;
-    if (p.source !== 'kspace' && [v.flipX,v.flipY,v.rotate].some((prob,i) =>
-        prob === 0 && p.geometry.includes(ops[i]) || prob === 1 && !p.geometry.includes(ops[i]))) return false;
-    if ((v.device === 'gpu' && p.source !== 'kspace') !== p.degradation_device.startsWith('cuda')) return false;
-    return !(p.noise_sigma > 0 && (!v.noiseP || p.noise_relative < v.noiseMin - 1e-7 ||
-      p.noise_relative > v.noiseMax + 1e-7));
-  }
-  function fitsReport(report,v) {
-    const first = v.meta.resume ? (v.meta.resumed == null ? null : v.meta.resumed + 1) : 1;
-    return (!first || report.epoch === first) && report.labels.length <= v.pairs &&
-      (!report.pairs || report.pairs.every(p => compatible(p,v)));
-  }
+  const compatible = (p,v) => !FlowAudit.pair(p,v).length;
+  const fitsReport = (report,v) => !FlowAudit.preview(report,v).length;
   return {readRecords,readReport,load,combine,validate,view,sample,compatible,fitsReport,caption};
 })();

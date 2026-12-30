@@ -37,5 +37,15 @@ const FlowGrid = (() => {
     if (![height,columns].every(Number.isSafeInteger)) throw Error('无法生成兼容网格，请检查倍率和裁块。');
     return {height,columns};
   }
-  return {verify,suggest};
+  // A single-axis preview has a 1 for the untouched axis. crop_window() is
+  // called with the case operator before it is split into x, y and xy tasks.
+  function caseScale(v,p) {
+    if (p.scale_mode === 'random') {
+      const n = Math.max(...p.scale_xy);
+      return [n,n];
+    }
+    const pair = FlowExperiment.scalePair(v.scale);
+    return p.scale_mode === 'swapped' ? pair.reverse() : pair;
+  }
+  return {verify,suggest,caseScale};
 })();

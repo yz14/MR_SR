@@ -67,7 +67,9 @@ details[open] > summary .more svg, footer details[open] summary svg { transform:
 .operation-mini { display: flex; align-items: center; gap: 15px; }
 .operation-mini + .operation-mini { flex: 1; }
 .operation-mini + .operation-mini::before { content: "→"; flex: 1; text-align: center; font-size: 18px; line-height: 1; color: var(--blue); font-weight: 400; }
-#crop-step { padding-block: 8px; }
+#crop-step summary { padding-block: 8px; }
+#crop-step .notes { border-radius: 0 0 var(--radius) var(--radius); margin: 0; border-width: 1px 0 0; }
+#setup .notes dd { overflow-wrap: anywhere; }
 #crop-step:not(.active) { border-style: dashed; background: transparent; border-color: #b7c6db; box-shadow: none; color: var(--muted); }
 #crop-step:not(.active) .heading { color: inherit; }
 #crop-step.active { border-color: #91b5ec; }

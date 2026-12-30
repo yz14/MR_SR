@@ -63,7 +63,10 @@
     id('project-formula').textContent = call.projected;
   }
 
+  // Keep the selected semantic call (u, v, c1 or c2) across independent controls.
+  let selectedCall;
   function inspect(view, call) {
+    selectedCall = call?.key;
     for (const item of graph.querySelectorAll('.call')) {
       item.setAttribute('aria-pressed', String(item.dataset.node === call?.key));
       item.classList.toggle('related', item.dataset.node === call?.from);
@@ -147,16 +150,16 @@
       graph.append(wire('collect', calls.length === 4 ? 'join' : calls[2].key === 'c1' ? 'upper' : 'lower'));
     }
     id('reset-call').onclick = () => inspect(view, null);
-    inspect(view, null);
+    inspect(view,calls.find(call => call.key === selectedCall));
   }
 
   // HR spacing after augmentation comes from either the example or the selected record.
   const maskSize = 8;
 
-  function spacingChannel(axis, stride, distance) {
+  function spacingChannel(axis, stride, distance, unit) {
     const map = element('span', 'map spacing-' + axis);
-    map.append(element('b', '', Number((distance * stride).toPrecision(5))), element('span', '', 'mm'));
-    map.title = 'LR spacing = ' + distance * stride + ' mm';
+    map.append(element('b', '', Number((distance * stride).toPrecision(5))), element('span', '', unit || '记录值'));
+    map.title = 'LR spacing = ' + distance * stride + unit;
     return [axis === 'x' ? 'LR 横向间距' : 'LR 纵向间距', distance + ' × ' + stride, map];
   }
 
@@ -190,9 +193,10 @@
       button.addEventListener('click', () => inspect(view, call));
       return button;
     }));
+    const unit = view.v.record ? '' : ' mm';
     const maps = [
       ['当前图像', '', element('span', 'map')],
-      spacingChannel('x', sx, view.spacing[0]), spacingChannel('y', sy, view.spacing[1]),
+      spacingChannel('x', sx, view.spacing[0],unit), spacingChannel('y', sy, view.spacing[1],unit),
       maskChannel('x', sx), maskChannel('y', sy)
     ];
     id('channels').replaceChildren(...maps.map(([name, value, map, hint], index) => {
@@ -210,8 +214,9 @@
       channel.append(map, element('strong', '', name), text);
       return channel;
     }));
-    id('spacing-x').textContent = view.spacing[0] + ' mm';
-    id('spacing-y').textContent = view.spacing[1] + ' mm';
+    id('spacing-source').textContent = view.v.record ? '记录值（单位未知）为 ' : '示例值为 ';
+    id('spacing-x').textContent = view.spacing[0] + unit;
+    id('spacing-y').textContent = view.spacing[1] + unit;
     let meaning = 'HR 先做低通滤波，再在两张掩膜都为 1 的位置取样，得到 LR。';
     if (view.block) meaning = '两张掩膜都为 1 的点是各块的左上角。LR 像素取整块均值，对应块中心。';
     if (view.raw) meaning = 'LR 由中心 K 空间重建。升网格时，LR 像素填入两张掩膜都为 1 的位置。';
@@ -289,8 +294,8 @@
       return row;
     }));
     id('loss-legend').textContent = 'Lrec 为各任务自身的重建 L1。' + (view.aux ?
-      'L(分量) 为分量 L1。' + (view.train.at(-1).count === 4 ? 'c₁ 与 c₂ 监督同一角区真值，融合后的 c 通过重建损失参与训练。' :
-        '仅监督保留的角区候选。') : '本次无分量损失。');
+      'L(分量) 为分量 L1。' + (view.train.at(-1).count === 4 ? 'c₁ 与 c₂ 监督同一' + view.jointTarget + '真值，融合后的 c 通过重建损失参与训练。' :
+        '仅监督保留的' + view.jointTarget + '候选。') : '本次无分量损失。');
     document.querySelector('.bracket').hidden = view.v.dualOnly;
     id('tasks').replaceChildren(...view.train.map(row => {
       const task = element('div', 'task');
@@ -307,7 +312,9 @@
   ModelPage.mount('ip001', RelayView.describe, view => {
     FlowPreview.update(view);
     drawNetwork(view.network);
-    id('transform-info').textContent = view.flips[2] ? '本例已旋转 90°，dx、dy 已交换。' : '';
+    id('transform-info').textContent = (view.flips[2] ? '本例已旋转 90°，dₓ、dᵧ 已交换。' : '') +
+      (view.raw || view.v.csv ? '缺失物理间距时可能使用单位网格 (1, 1)，请以原始元数据为准。' : '');
+    document.querySelector('[data-text="projection"]').title = view.block ? '' : '计算使用的完整截止比例 c = ' + view.c;
     inputs(view);
     directions(view);
     components(view);

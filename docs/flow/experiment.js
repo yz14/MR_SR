@@ -15,6 +15,14 @@ const FlowExperiment = (() => {
   const validName = value => typeof value === 'string' && /^[\p{L}\p{N}_][\p{L}\p{N}_.-]{0,63}$/u.test(value);
   const probability = n => Number.isFinite(n) && n >= 0 && n <= 1;
   const schedulerNames = ['none','StepLR','CosineAnnealingLR','ReduceLROnPlateau'];
+  function execution(v,device,mode=v.autoPrecision ? 'auto' : v.precision) {
+    const autoPrecision = mode === 'auto';
+    const precision = autoPrecision ? (device === 'cpu' ? 'bf16' : 'fp16') : mode;
+    if (device === 'cpu' && precision === 'fp16')
+      throw Error('显式 FP16 需要 CUDA。请先在演示参数中选择自动精度、FP32 或 BF16。');
+    return {...v,device,precision,autoPrecision,
+      modelPolicy:device === v.device ? v.modelPolicy : device === 'gpu'};
+  }
   const merge = (base, child) => {
     const output = {...base};
     for (const [k,v] of Object.entries(child)) {
@@ -45,7 +53,8 @@ const FlowExperiment = (() => {
     requireValue(['cpu','batch','gpu'].includes(v.device) && ['fp32','fp16','bf16'].includes(v.precision)
       && !(v.device === 'cpu' && v.precision === 'fp16'), invalid('设备与精度'));
     requireValue(['Adam','AdamW','SGD'].includes(v.optimizer) && schedulerNames.includes(v.scheduler), invalid('优化器或调度器'));
-    for (const key of ['prefetch','dualOnly','swap','csv','modelPolicy'])
+    requireValue(!v.autoPrecision || v.precision === (v.device === 'cpu' ? 'bf16' : 'fp16'), invalid('自动精度'));
+    for (const key of ['prefetch','dualOnly','swap','csv','modelPolicy','autoPrecision'])
       requireValue(typeof v[key] === 'boolean', invalid(key));
     requireValue(['F','B','K'].includes(v.source) && ['x','y','xy'].includes(v.task), invalid('任务'));
     requireValue(!v.dualOnly || v.task === 'xy', '当前配置只训练 xy。');
@@ -78,7 +87,7 @@ const FlowExperiment = (() => {
     const policy = p.degradation_device ?? 'cpu';
     requireValue(['cpu','model'].includes(policy) && typeof device === 'string' &&
       /^(cpu|cuda)(:\d+)?$/.test(device), '当前图示支持 CPU 和 CUDA 设备。');
-    const cuda = device.startsWith('cuda');
+    const target = device.startsWith('cuda') ? (policy === 'model' ? 'gpu' : 'batch') : 'cpu';
     const {family='F', scale=[2,2], frequency_cutoff:c='auto'} = d;
     requireValue(['F','B'].includes(family) && (family !== 'B' || (c === 'auto' && !d.random_cutoff)),
       'B 使用分块平均，不能指定截止比例。');
@@ -90,8 +99,8 @@ const FlowExperiment = (() => {
       meta:FlowConfig.metadata(cfg,source),inferAxis:'xy',
       name, model, width, depth, kernel, residual, csv, central:data.central_slices ?? null,
       prefetch:data.prefetch ?? false, batch:t.batch_size ?? 1, epochs:t.epochs ?? 1,
-      device: cuda ? (policy === 'model' ? 'gpu' : 'batch') : 'cpu', modelPolicy:policy === 'model',
-      precision:amp === true ? (cuda ? 'fp16' : 'bf16') : amp === false ? 'fp32' : amp,
+      ...execution({device:target,modelPolicy:policy === 'model'},target,
+        amp === true ? 'auto' : amp === false ? 'fp32' : amp),
       chunk:p.chunk_slices ?? 8, source:family, scale:scaleKey(scale), scales:d.random_scales ?? [],
       swap:d.swap_axes ?? false, cutoff:c === 'auto' ? 1 : c, range:d.random_cutoff ?? null,
       patch:String(p.patch_size ?? 0), task:'xy', dualOnly:tasks.length === 1,
@@ -159,5 +168,5 @@ const FlowExperiment = (() => {
       randomized:variableScale || variableRotation || !!(vary && vary[0] < vary[1])};
   }
 
-  return {validate, project, resolve, preset, importFiles, scaleKey, scalePair, showScale, sample};
+  return {validate, project, resolve, preset, importFiles, scaleKey, scalePair, showScale, sample, execution};
 })();

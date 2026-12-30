@@ -7,7 +7,21 @@ const FlowConfig = (() => {
   const definition = ref => FlowSchema.$defs[ref.split('/').pop()];
   const variants = FlowSchema.then.properties.scheduler.oneOf;
 
-  function parse(text) {
+  // JSON.parse turns 2, 2.0 and 2e0 into the same number. Preserve the
+  // spelling for strict integer fields without rejecting decimals in float fields.
+  function numberSpec(path) {
+    let spec = FlowSchema;
+    for (const key of path) {
+      if (!spec) return;
+      if (spec.$ref) spec = definition(spec.$ref);
+      if (key === '[]') spec = (spec.anyOf?.find(x=>x.type === 'array') || spec).items;
+      else if (spec === FlowSchema.properties.scheduler)
+        spec = variants.map(x=>definition(x.$ref).properties[key]).find(Boolean);
+      else spec = spec.properties?.[key];
+    }
+    return spec?.type === 'integer' || spec?.anyOf?.some(x=>x.type === 'integer');
+  }
+  function parse(text,experiment=true) {
     let data;
     try {
       data = JSON.parse(text.replace(/^\uFEFF/,''), (key,value,source) => {
@@ -17,15 +31,21 @@ const FlowConfig = (() => {
       });
     } catch { throw Error('无法解析 JSON，请检查文件格式与编码。'); }
     // JSON.parse otherwise silently accepts the last occurrence of each key.
-    const keys = [];
-    for (const match of text.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}]/g)) {
-      const token = match[0];
-      if (token === '{') keys.push(new Set());
-      else if (token === '}') keys.pop();
+    const stack = [];
+    for (const [token] of text.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}\[\]]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+      const parent = stack.at(-1);
+      if (token === '{' || token === '[') {
+        stack.push({keys:new Set(),key:token === '[' ? '[]' : null});
+      } else if (token === '}' || token === ']') stack.pop();
       else if (token.endsWith(':')) {
         const key = JSON.parse(token.slice(0,-1));
-        check(!keys.at(-1).has(key), 'JSON 存在重复字段 ' + key);
-        keys.at(-1).add(key);
+        check(!parent.keys.has(key), 'JSON 存在重复字段 ' + key);
+        parent.keys.add(key);
+        parent.key = key;
+      } else if (experiment && token[0] !== '"' && /[.eE]/.test(token)) {
+        const path = stack.map(frame=>frame.key);
+        check(!numberSpec(path),path.join('.').replaceAll('.[]','[]') +
+          ' 要求整数，当前填写 ' + token + '。请使用不含小数点或指数的整数。');
       }
     }
     return data;
@@ -114,7 +134,7 @@ const FlowConfig = (() => {
   function metadata(cfg,source) {
     const {data,experiment:e,runtime:r,checkpoint:c,model:m} = cfg;
     return {
-      source, group:e.group,seed:String(e.seed),threads:r.threads,deterministic:r.deterministic,
+      source, initialModel:m.name, group:e.group,seed:String(e.seed),threads:r.threads,deterministic:r.deterministic,
       datasets:data.datasets,modality:data.modality,root:data.manifest || data.datasets_root,
       csvRoot:data.manifest ? data.root : null,
       device:r.device,amp:r.mixed_precision,optimizer:cfg.optimizer,scheduler:cfg.scheduler,
