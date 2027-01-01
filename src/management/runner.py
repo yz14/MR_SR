@@ -98,6 +98,7 @@ def _execute(loaded: LoadedConfig, *, check: bool) -> Path | None:
                 cfg.debug.input_pairs,
                 cfg.debug,
                 trace,
+                cfg.inference,
             )
             metrics = epoch_report(run, cfg.optimizer.lr)
             state["status"] = "completed"

@@ -14,6 +14,7 @@ from pydantic import (
 
 from ..checkpoints import CheckpointPolicy
 from ..data.online import OnlinePolicy
+from ..inference.options import Inference
 from ..models import MODELS
 from ..operators import Sampling
 from ..optimization import Optimization
@@ -480,6 +481,7 @@ class ExperimentConfig(Section):
     degradation: Degradation = Field(default_factory=Degradation)
     augmentation: Augmentation = Field(default_factory=Augmentation)
     model: Model = Field(default_factory=Model)
+    inference: Inference = Field(default_factory=Inference)
     training: Training = Field(default_factory=Training)
     optimizer: Optimizer = Field(default_factory=Optimizer)
     scheduler: Constant | Step | Cosine | Plateau = Field(
@@ -492,6 +494,11 @@ class ExperimentConfig(Section):
 
     @model_validator(mode="after")
     def resolve_training(self):
+        if self.inference.enabled:
+            if self.model.name != "ip001" or self.experiment.mode != "train":
+                raise ValueError("IP-001 inference requires ip001 and train mode")
+            if self.data.central_slices is not None or self.degradation.sampling() != Sampling():
+                raise ValueError("IP-001 inference requires full scans, F x2 and full cutoff")
         if self.experiment.mode == "overfit":
             # Freeze every stochastic input choice in the effective config as
             # well as at execution. The original file is retained separately.

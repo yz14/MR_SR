@@ -4,6 +4,7 @@ const FlowAudit = (() => {
   'use strict';
   const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
   const names = {
+    inference:'整例推理',smoothHash:'低频权重摘要',
     model:'模型',width:'主干宽度',depth:'残差块数',kernel:'卷积核边长',residual:'残差缩放',
     datasets:'数据集',modality:'模态',central:'中央切片数',seed:'种子',epochs:'总轮数',
     batch:'每批层数',patch:'裁块边长',aux:'辅助损失权重',dualOnly:'仅训练 xy',lr:'初始学习率',
@@ -41,6 +42,8 @@ const FlowAudit = (() => {
     if (resumed != null && (!Number.isSafeInteger(resumed) || resumed < 1 || resumed >= t.epochs))
       throw Error('training.json 的续训轮次超出记录中的训练预算。');
     const run = {
+      inference:FlowConfig.inference(details.inference),
+      smoothHash:details.inference?.smooth ? details.inference.smooth_sha256 : null,
       model:m.name,width:m.width ?? 32,depth:m.depth ?? 4,kernel:m.kernel_size ?? 3,residual:m.residual_scale ?? 0.1,
       seed:String(t.seed),epochs:t.epochs,batch:t.batch_size,patch:t.patch ?? null,lr:t.lr,
       aux:t.auxiliary,dualOnly:t.dual_only,central:t.central,noiseMax:t.noise_max,noiseMin:t.noise_min ?? 0,
@@ -68,6 +71,7 @@ const FlowAudit = (() => {
     const m = v.meta;
     if (!run) return [];
     const expected = {...v,seed:m.seed,datasets:v.csv ? [] : namesOnly(m.datasets),modality:[m.modality],
+      inference:m.inference ?? [],smoothHash:m.smoothHash ?? null,
       family:v.source === 'B' ? 'B':'F',scale:FlowExperiment.scalePair(v.scale),patch:+v.patch || null,
       device:device(v),policy:v.modelPolicy ? 'model':'cpu',resume:m.resume,warm:m.warm};
     const rows = [];

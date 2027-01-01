@@ -54,6 +54,15 @@
     },
     "init_checkpoint": null
   },
+  "inference": {
+    "s6": false,
+    "smooth": false,
+    "smooth_checkpoint": null,
+    "smooth_sha256": null,
+    "b6_5": false,
+    "directional_windows": false,
+    "d100": false
+  },
   "training": {
     "epochs": 1,
     "batch_size": 1,

@@ -110,7 +110,7 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
-def infer_array(args, model, op):
+def infer_array(args, model, op, policy=None):
     if args.input.resolve() == args.out.resolve() or args.out.suffix != ".npy":
         raise ValueError("Use a separate .npy output file")
     array = np.load(args.input, allow_pickle=False)
@@ -120,7 +120,8 @@ def infer_array(args, model, op):
         raise ValueError("Spacing must be positive")
     low = torch.from_numpy(array.astype(np.float32)).reshape(-1, 1, *array.shape[-2:])
     output = predict(
-        model, low, op, tuple(args.spacing), args.batch_size, hard=not args.unconstrained
+        model, low, op, tuple(args.spacing), args.batch_size, hard=not args.unconstrained,
+        policy=policy,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     np.save(args.out, output[0, 0].numpy() if array.ndim == 2 else output[:, 0].numpy())
@@ -170,8 +171,12 @@ def main(argv=None) -> None:
         spec = dict(name=args.model, width=args.width, depth=args.depth)
         fit(cases, op, spec, config, args.out, args.device, args.init)
         return
+    if action in ("infer", "eval"):
+        from src.inference import restore_policy
+
+        policy = restore_policy(details, args.device)
     if action == "infer":
-        infer_array(args, model, op)
+        infer_array(args, model, op, policy)
         return
 
     report = {
@@ -215,7 +220,10 @@ def main(argv=None) -> None:
     elif action == "eval":
         report["hard"] = not args.unconstrained
         report.update(
-            evaluate(model, selected, op, args.batch_size, args.central, hard=report["hard"])
+            evaluate(
+                model, selected, op, args.batch_size, args.central,
+                hard=report["hard"], policy=policy,
+            )
         )
     elif action == "probe":
         report.update(pixel_mm=args.pixel_mm, hard=not args.unconstrained)

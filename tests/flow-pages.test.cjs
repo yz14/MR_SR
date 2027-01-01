@@ -34,6 +34,25 @@ function view(overrides = {}, initial = baseline) {
   };
 }
 
+test('B14 switches are validated and audited without exposing the head location', async () => {
+  const name = 'b14.json';
+  const text = readFileSync(path.join(docs,'../configs/IP-001',name),'utf8');
+  const v = await experiment.importFiles([{name,size:text.length,text:async()=>text}],plans);
+  const opts = JSON.parse(text).inference;
+  assert.equal(v.source,'K');
+  assert.equal(v.meta.inference.length,5);
+  assert.equal(v.meta.smoothHash,opts.smooth_sha256);
+  assert.doesNotMatch(JSON.stringify(v.meta),/s2000\.pt/);
+  assert.throws(()=>config.complete({...catalog.baseline,inference:{d100:true}}),/D100/);
+  assert.throws(()=>config.complete({...catalog.baseline,inference:{b6_5:true}}),/smooth/);
+  const snapshot = audit.snapshot({...trainingDetails(),inference:opts});
+  assert.doesNotMatch(JSON.stringify(snapshot),/s2000\.pt/);
+  const {inference,smoothHash} = snapshot.run;
+  assert.equal(audit.history(v,{inference,smoothHash}).length,0);
+  assert.equal(audit.history(v,{inference:[]})[0].key,'inference');
+  assert.equal(audit.history(v,{smoothHash:'a'.repeat(64)})[0].key,'smoothHash');
+});
+
 test('shipped presets use the same rules as local overlays and resolved JSON', async () => {
   for (const [name,source] of Object.entries(catalog)) {
     const file = {name:name + '.json',size:100,text:async () => JSON.stringify(source)};

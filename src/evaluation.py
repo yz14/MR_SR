@@ -30,12 +30,18 @@ def predict(
     capture=None,
     probe=None,
     lifted=None,
+    policy=None,
 ) -> Tensor:
     """LR only. Return an HR volume on CPU, in the input intensity units."""
     if low.ndim != 4 or low.size(1) != 1 or not torch.isfinite(low).all():
         raise ValueError("Expected finite [slices,1,height,width] LR input")
     if model is not None:
         model.eval()
+    if policy is not None:
+        return policy.predict(
+            model, low, op, spacing, batch_size, hard=hard,
+            capture=capture, probe=probe, lifted=lifted,
+        )
     device = next(model.parameters()).device if model is not None else low.device
     scale = intensity(low)
     images = []
@@ -70,7 +76,10 @@ def evaluate(
     preview=None,
     probes=None,
     audit=None,
+    policy=None,
 ) -> dict:
+    if policy is not None and central is not None:
+        raise ValueError("IP-001 inference requires full scans")
     if probes is not None and (
         model is None or not hard or op.family == "M" or any(c.split != "val" for c in cases)
     ):
@@ -79,6 +88,8 @@ def evaluate(
     for index, case in enumerate(cases, 1):
         start = perf_counter()
         volume = load_volume(case, central)
+        if policy is not None and volume.kspace is None:
+            raise ValueError("IP-001 inference requires real k-space evaluation data")
         if audit is not None and audit.skip(index, case, volume, op):
             continue
         low = volume.observe(op)
@@ -99,6 +110,7 @@ def evaluate(
             capture=capture,
             probe=probe,
             lifted=lifted,
+            policy=policy,
         )
         elapsed = perf_counter() - start  # CPU transfer above synchronizes the device.
         scale = intensity(low)

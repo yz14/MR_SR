@@ -104,6 +104,11 @@ class TrainingState:
             }
             if "mode" in details:
                 signature["mode"] = details["mode"]
+            if "inference" in details:
+                # A relocated identical head is safe. Its content hash is part of the policy.
+                signature["inference"] = {
+                    k: v for k, v in details["inference"].items() if k != "smooth_checkpoint"
+                }
         state = cls(model, rng, details, optimizer, scheduler, update, signature)
         if policy.resume_from:
             state.resume(policy.resume_from)
@@ -140,6 +145,8 @@ class TrainingState:
         previous = saved["signature"].get("mode", "train")
         if previous != mode:
             raise ValueError(f"Incompatible resume_from mode: {previous} -> {mode}")
+        if saved["signature"].get("inference") != self.signature.get("inference"):
+            raise ValueError("Incompatible resume_from inference")
         for key, value in self.signature.items():
             if saved["signature"].get(key) != value:
                 raise ValueError(f"Incompatible resume_from {key}")

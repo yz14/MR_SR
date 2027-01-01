@@ -36,6 +36,7 @@
 | 复用架构图组件 | 在 `docs/models/` 下为新方案建页。`shared/page.js::ModelPage.mount` 绑定控件、双向链接与点击展开。`shared/diagrams.js::ModelDrawing` 提供网络图标、特征图、采样掩膜与连线。`operation`、`operationChain`、`residualBlock` 共用算子描述，参数示例见 `IP-001/relay.js` 的 `backbone` 和 `gateLayers`，配套样式在 `shared/style.css` |
 | 改训练或验证选模 | `src/training.py::train_epoch`、`batch_loss`、`src/experiment.py::fit`，按开发患者前景 NRMSE 选择权重 |
 | 推理、评测与配对 | `src/evaluation.py::predict`、`evaluate`，`src/metrics.py::score`、`summarize` 和 `paired_nrmse` |
+| IP-001 整例推理 | [开关与边界](../../configs/README.md#ip-001-整例推理)。`src/inference/options.py::Inference` 声明开关，`build_policy` 仅在启用时创建 `ip001.py::IP001Policy`。S6 只改变推理时的主干输入尺度和高频幅度，`smooth.py::FrozenSmooth` 单独读取冻结权重，`fields.py` 实现 B6-5、分方向限幅和 D100。验证和 Train Eval 传同一策略，`scripts/sr.py` 的 eval 和 infer 从检查点 details 恢复。开关及校正器摘要参与续训校验。见 `tests/test_ip001_inference.py` |
 | 开发集诊断与结构探针 | `src/evaluation.py::pilot` 限制分组，`src/pilot.py::error_budget` 和 `oracle_corner` 测上限与互补。人工信号在 `src/probes.py::probe` |
 
 ## 数据流与扩展

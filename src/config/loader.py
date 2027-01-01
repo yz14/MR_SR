@@ -86,6 +86,9 @@ def load_config(path: Path, project: Path = PROJECT) -> LoadedConfig:
         obj = _merge(base, obj)
 
     cfg = ExperimentConfig.model_validate(obj)
+    if cfg.inference.smooth_checkpoint:
+        path = local_path(project / cfg.inference.smooth_checkpoint)
+        cfg.inference = cfg.inference.model_copy(update={"smooth_checkpoint": str(path)})
     for section, fields in (
         (cfg.experiment, ("output_root",)),
         (cfg.data, ("datasets_root", "manifest", "root")),

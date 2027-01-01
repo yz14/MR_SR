@@ -649,6 +649,71 @@
       "title": "Health",
       "type": "object"
     },
+    "Inference": {
+      "additionalProperties": false,
+      "properties": {
+        "s6": {
+          "default": false,
+          "description": "IP-001 整例推理，逐层过渡归一化并调整高频幅度",
+          "title": "S6",
+          "type": "boolean"
+        },
+        "smooth": {
+          "default": false,
+          "description": "用冻结的 smooth 校正器预测低频场，使用整例 LR 峰值",
+          "title": "Smooth",
+          "type": "boolean"
+        },
+        "smooth_checkpoint": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "冻结校正器权重路径",
+          "title": "Smooth Checkpoint"
+        },
+        "smooth_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "冻结权重文件的 SHA-256",
+          "title": "Smooth Sha256"
+        },
+        "b6_5": {
+          "default": false,
+          "description": "对 smooth 场进行 B6-5 双风险减量及独立层间平滑",
+          "title": "B6 5",
+          "type": "boolean"
+        },
+        "directional_windows": {
+          "default": false,
+          "description": "极暗区额外限幅，xy 中窗，x/y 宽窗",
+          "title": "Directional Windows",
+          "type": "boolean"
+        },
+        "d100": {
+          "default": false,
+          "description": "仅 xy 对中窗扣减场再平滑两次并恢复每层均值",
+          "title": "D100",
+          "type": "boolean"
+        }
+      },
+      "title": "Inference",
+      "type": "object"
+    },
     "Lineage": {
       "additionalProperties": false,
       "properties": {
@@ -1204,6 +1269,9 @@
     },
     "model": {
       "$ref": "#/$defs/Model"
+    },
+    "inference": {
+      "$ref": "#/$defs/Inference"
     },
     "training": {
       "$ref": "#/$defs/Training"

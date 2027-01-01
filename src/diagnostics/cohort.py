@@ -221,7 +221,7 @@ class EvaluationMonitor:
                 ],
             )
 
-    def train_eval(self, epoch, model):
+    def train_eval(self, epoch, model, policy=None):
         if self.train is None or (epoch not in (1, self.cfg.epochs) and epoch % self.interval):
             return
         with isolated_inference(model):
@@ -232,4 +232,5 @@ class EvaluationMonitor:
                 self.cfg.batch_size,
                 self.cfg.central,
                 audit=self.train.start(epoch),
+                policy=policy,
             )

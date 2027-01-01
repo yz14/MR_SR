@@ -158,7 +158,8 @@ class ValidationProbes:
                 )
 
             p = type(pred)(**{f.name: copy(getattr(pred, f.name)) for f in fields(pred)})
-            target = volume.images[start + i : start + i + 1] / scale
+            unit = scale[i] if isinstance(scale, torch.Tensor) and scale.ndim else scale
+            target = volume.images[start + i : start + i + 1] / unit
             sample = Sample(copy(base), target, p, op, volume.kspace is not None)
             item = (index, volume.metadata["slice_start"] + start + i, sample)
             self.reservoir.put(slot, item)

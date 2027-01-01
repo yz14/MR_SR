@@ -120,6 +120,14 @@ const FlowConfig = (() => {
     check(variant,'缺少或不支持 scheduler.name。');
     out.scheduler = section(s,definition(variant.$ref),'scheduler',variant.required);
     const {data,model,checkpoint,optimizer:o,scheduler:lr} = out;
+    const p = out.inference, d = out.degradation;
+    check(!p.smooth || p.smooth_checkpoint && p.smooth_sha256,'smooth 需要权重路径和 SHA-256。');
+    check(p.smooth || !(p.b6_5 || p.directional_windows),'B6-5 和分方向限幅需要开启 smooth。');
+    check(!p.d100 || p.directional_windows,'D100 需要开启分方向限幅。');
+    if (p.s6 || p.smooth)
+      check(model.name === 'ip001' && out.experiment.mode === 'train' && data.central_slices == null &&
+        d.family === 'F' && d.scale.join() === '2,2' && ['auto',1].includes(d.frequency_cutoff),
+        'IP-001 整例推理要求 train 模式、完整序列、F 双轴 ×2 和完整截止比例。');
     const preview = out.debug.prediction_preview;
     if (preview.enabled) {
       check(preview.train_samples || preview.val_samples,'轮末预测至少需要一组训练或验证样本。');
@@ -136,6 +144,11 @@ const FlowConfig = (() => {
     check((lr.eta_min ?? lr.min_lr ?? 0) <= o.lr,'最低学习率不能超过初始学习率。');
     return out;
   }
+  // Keep the effective switches and fingerprint, never the local checkpoint path.
+  function inference(p = {}) {
+    return [p.s6 && 'S6', p.smooth && 'smooth', p.b6_5 && 'B6-5',
+      p.directional_windows && 'xy 中窗、x 与 y 宽窗', p.d100 && 'xy D100'].filter(Boolean);
+  }
   function metadata(cfg,source) {
     const {data,experiment:e,runtime:r,checkpoint:c,model:m} = cfg;
     return {
@@ -143,8 +156,9 @@ const FlowConfig = (() => {
       datasets:data.datasets,modality:data.modality,root:data.manifest || data.datasets_root,
       csvRoot:data.manifest ? data.root : null,
       device:r.device,amp:r.mixed_precision,optimizer:cfg.optimizer,scheduler:cfg.scheduler,
+      inference:inference(cfg.inference), smoothHash:cfg.inference.smooth ? cfg.inference.smooth_sha256 : null,
       warm:!!m.init_checkpoint,resume:!!c.resume_from,best:c.save_best,last:c.save_last,interval:c.save_interval
     };
   }
-  return {complete,parse,metadata};
+  return {complete,parse,metadata,inference};
 })();

@@ -14,6 +14,7 @@ from .checkpoints import CheckpointPolicy, TrainingState
 from .data.volumes import Case, select
 from .diagnostics import training_observers
 from .evaluation import evaluate, patient_key
+from .inference import build_policy
 from .input_preview import InputPreview
 from .models import build_model
 from .operators import Sampling
@@ -23,6 +24,7 @@ from .training import TrainConfig, initialize_adaptive, train_epoch
 
 if TYPE_CHECKING:
     from .config.settings import Debug
+    from .inference.options import Inference
 
 
 def _json_ready(value):
@@ -75,6 +77,7 @@ def prepare_training(
     init: Path | None = None,
     *,
     training_only: bool = False,
+    inference: "Inference | None" = None,
 ) -> tuple[list[Case], list[Case], nn.Module, torch.Generator, dict]:
     """Shared initialization for training and a write-free preflight."""
     train = select(cases, "train")
@@ -97,6 +100,8 @@ def prepare_training(
         "device": device,
     }
     # Keep the historical details schema when the new options are at defaults.
+    if inference is not None and inference.enabled:
+        details["inference"] = inference.model_dump()
     defaults = TrainConfig()
     for key in ("noise_min", "noise_probability", "random_cutoff", "online"):
         if getattr(config, key) == getattr(defaults, key):
@@ -135,10 +140,14 @@ def fit(
     preview_pairs: int = 0,
     debug: "Debug | None" = None,
     trace=None,
+    inference: "Inference | None" = None,
 ) -> dict:
     if init is not None and checkpoint.resume_from:
         raise ValueError("Cannot both initialize and resume")
-    train, val, model, rng, details = prepare_training(cases, op, model_spec, config, device, init)
+    train, val, model, rng, details = prepare_training(
+        cases, op, model_spec, config, device, init, inference=inference
+    )
+    policy = build_policy(inference, device)
     state = TrainingState.create(
         model, rng, details, options or Optimization(), checkpoint, train, val
     )
@@ -254,6 +263,7 @@ def fit(
             preview=predictions.validation if predictions else None,
             probes=active_probes,
             audit=evaluation.validation.start(epoch) if evaluation else None,
+            policy=policy,
         )
         if active_probes is not None:
             with isolated_rng(state.update.device):
@@ -261,7 +271,7 @@ def fit(
         if predictions is not None:
             predictions.finish(model)
         if evaluation is not None:
-            evaluation.train_eval(epoch, model)
+            evaluation.train_eval(epoch, model, policy)
         if conflicts is not None:
             conflicts.sample(model, epoch, config.epochs)
         history.append(

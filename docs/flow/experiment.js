@@ -91,6 +91,8 @@ const FlowExperiment = (() => {
       /^(cpu|cuda)(:\d+)?$/.test(device), '当前图示支持 CPU 和 CUDA 设备。');
     const target = device.startsWith('cuda') ? (policy === 'model' ? 'gpu' : 'batch') : 'cpu';
     const {family='F', scale=[2,2], frequency_cutoff:c='auto'} = d;
+    const rawExample = (cfg.inference.s6 || cfg.inference.smooth) &&
+      data.datasets.length === 1 && data.datasets[0] === 'M4Raw';
     requireValue(['F','B'].includes(family) && (family !== 'B' || (c === 'auto' && !d.random_cutoff)),
       'B 使用分块平均，不能指定截止比例。');
     requireValue(Array.isArray(scale) && scale.length === 2 && scale.every(factor), invalid('scale'));
@@ -103,7 +105,7 @@ const FlowExperiment = (() => {
       prefetch:data.prefetch ?? false, batch:t.batch_size ?? 1, epochs:t.epochs ?? 1,
       ...execution({device:target,modelPolicy:policy === 'model'},target,
         amp === true ? 'auto' : amp === false ? 'fp32' : amp),
-      chunk:p.chunk_slices ?? 8, source:family, scale:scaleKey(scale), scales:d.random_scales ?? [],
+      chunk:p.chunk_slices ?? 8, source:rawExample ? 'K' : family, scale:scaleKey(scale), scales:d.random_scales ?? [],
       swap:d.swap_axes ?? false, cutoff:c === 'auto' ? 1 : c, range:d.random_cutoff ?? null,
       patch:String(p.patch_size ?? 0), task:'xy', dualOnly:tasks.length === 1,
       flipX:a.flip_x_probability ?? 0, flipY:a.flip_y_probability ?? 0, rotate:a.rotate90_probability ?? 0,

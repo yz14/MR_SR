@@ -1,0 +1,24 @@
+{
+  "$schema": "../experiment.schema.json",
+  "extends": "baseline.json",
+  "experiment": {
+    "name": "b14",
+    "description": "M4Raw T1 整例验证采用 B14 推理组合，引用服务器频带 L1 对应的冻结 smooth。主干训练仍沿用基线。"
+  },
+  "data": {
+    "datasets": ["M4Raw"],
+    "modality": "T1"
+  },
+  "inference": {
+    "s6": true,
+    "smooth": true,
+    "smooth_checkpoint": "runs/diagnostics/p1b_ip001_20261231023447/weights/band_l1/smooth/s2000.pt",
+    "smooth_sha256": "7b862df45ff9b3294f8f582dc788d59340829fb7ab2d9b9ec18f45653cfde0c3",
+    "b6_5": true,
+    "directional_windows": true,
+    "d100": true
+  },
+  "training": {
+    "batch_size": 8
+  }
+}

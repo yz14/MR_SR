@@ -27,6 +27,7 @@ $py = 'D:\miniconda\envs\py314\python.exe'
 |---|---|
 | [IP-001/baseline.json](IP-001/baseline.json) | 完整示例。IXI T1，F 双轴 ×2，原始面内尺寸，64 × 64 训练窗口，默认宽度 32、深度 4，CPU 运行 1 个 epoch |
 | [IP-001/standard.json](IP-001/standard.json) | 沿用完整基线的模型、训练预算和选模规则，打开训练健康、预测图、探针、Train Eval、底图对照、患者明细、增强统计和续训溯源。保留一份 Python 源码快照 |
+| [IP-001/b14.json](IP-001/b14.json) | M4Raw T1，整例验证打开 [B14 推理组合](#ip-001-整例推理)，批量 8。引用服务器上频带 L1 对应的冻结校正器。此文件是训练配置示例，单独运行时请先使用 `--show` 或 `--check` |
 | [IP-001/deep.json](IP-001/deep.json) | 直接继承基线，开启 standard 的各项记录，并增加内部激活、模块更新、梯度冲突和验证深度探针。适合排查训练瓶颈 |
 | [IP-001/no_auxiliary.json](IP-001/no_auxiliary.json) | 沿用基准设置，关闭分量辅助损失 |
 | [IP-001/no_noise.json](IP-001/no_noise.json) | 沿用基准设置，关闭 LR 训练噪声 |
@@ -296,6 +297,37 @@ python main.py --config configs/smoke/overfit.json
 
 - `mixed_precision: true` 在 CUDA 上选 FP16 并启用动态损失缩放，在 CPU 上选 BF16。也可显式指定 `"bf16"` 或 `"fp16"`，FP16 要求 CUDA。仅训练前向和损失启用自动混合精度，低精度张量做 FFT 前转换到 FP32。每批在所有任务梯度累积完毕后，按需反缩放、裁剪，再更新一次。验证沿用 FP32。
 - `deterministic: true` 在本次运行内要求 PyTorch 采用确定性算法，遇到不支持的算子会报错。相同种子无法保证不同设备和软件版本间逐位一致。
+
+## IP-001 整例推理
+
+完整基线的 `inference` 开关全部关闭。旧 JSON 可以省略整组，旧检查点沿用原预测路径。查看示例的合并配置可用 `python main.py --config configs/IP-001/b14.json --show`。加 `--check` 代替 `--show` 会核对数据、冻结权重和第一例验证推理，不更新权重。两个选项都省略时会进入训练。
+
+| 开关 | 开启后的作用 | 依赖 |
+| --- | --- | --- |
+| `s6` | 主干从整例峰值连续过渡到相邻层平滑峰值。按层调整预测与底图之间的高频差值 | 可单独开启 |
+| `smooth` | 冻结校正器始终按整例 LR 峰值估计低频场 | `smooth_checkpoint` 和 `smooth_sha256` |
+| `b6_5` | 层间平滑原场，按新旧风险图 3∶1 混合减量。新图保留一半原值，旧图全量平滑 | `smooth` |
+| `directional_windows` | 根据原场的正向提亮量追加限幅。xy 用 0.020～0.030 中窗，x、y 用 0.020～0.035 宽窗，阈值以整例 LR 峰值为单位 | `smooth` |
+| `d100` | 仅对 xy 中窗的追加扣减场再做两次层间平滑，恢复该场平滑前每层的均值。单轴仍用 B10-4 宽窗 | `directional_windows` |
+
+按表从上到下依次启用，就能复查每一步的效果。最终组合打开五项，输出为调幅后的图像加上校正场，不截断灰度。权重使用 P1-B 第 2000 步的 smooth 文件，读取第 0 折。相对路径从项目根目录解析，文件本身不随代码分发。切换校正器时同步更换文件和摘要，示例中的频带 L1 指校正器的来源，训练主损失仍为原有 L1。
+
+**使用范围**　已核验 M4Raw T1 真实复数 K 空间，完整且有序的 18 层，目标 256 × 256，F ×2、完整截止比例和硬投影。JSON 验证使用 xy。独立推理也支持 x、y，输入为按原顺序排列的 18 层实值 LR，不能把多个病例拼成一例。开启时不支持中央截层、图像模拟验证或过拟合模式。验证和 Train Eval 会检查真实 K 空间，独立 `.npy` 推理只能检查形状与采样参数。
+
+**训练与记录**　训练前向、损失、优化器和训练样本预览均沿用原路径。验证指标、验证图、Train Eval 和最佳轮次使用最终输出，模型探针观察校正前的主干。验证指标会影响选模和依赖验证值的调度器。运行配置和检查点会记录启用的推理方案。续训需要相同的开关和权重摘要，允许文件搬迁。原有 `scripts.sr eval` 和 `infer` 会按检查点记录的路径加载校正器，换机器需保留该文件的可访问路径。
+
+**已有冻结主干**　无需启动训练即可在 Python 中给已装载的 IP-001 指定策略。下例中的 `model`、`low`、`op` 和 `spacing` 分别是已有主干、单例 LR 张量、采样算子和目标像素间距。
+
+```python
+from pathlib import Path
+from src.config import load_config
+from src.evaluation import predict
+from src.inference import build_policy
+
+cfg = load_config(Path("configs/IP-001/b14.json")).settings
+policy = build_policy(cfg.inference, next(model.parameters()).device)
+output = predict(model, low, op, spacing, cfg.training.batch_size, policy=policy)
+```
 
 ## 保存与重跑
 

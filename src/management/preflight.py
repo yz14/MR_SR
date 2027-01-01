@@ -10,7 +10,9 @@ from ..config import ExperimentConfig
 from ..data.online import observe
 from ..data.volumes import Case, load_volume, read_datasets, read_manifest, select
 from ..diagnostics.modules import selected_modules
+from ..evaluation import predict
 from ..experiment import prepare_training
+from ..inference import build_policy
 from ..operators import Sampling
 from ..training import batch_loss, tasks
 
@@ -28,6 +30,9 @@ def resolve_cases(cfg: ExperimentConfig) -> list[Case]:
             raise ValueError("overfit.cases exceeds available training sequences")
     for split in ("train",) if diagnostic else ("train", "val"):
         selected = select(cases, split)
+        if cfg.inference.enabled and (split == "val" or cfg.debug.train_eval.enabled):
+            if any(not c.kspace_path and c.format != "kspace" for c in selected):
+                raise ValueError(f"IP-001 inference requires real k-space in {split}")
         if cfg.degradation.family == "B" and any(
             c.kspace_path or c.format == "kspace" for c in selected
         ):
@@ -58,6 +63,10 @@ def _check_grids(
     for index, case in enumerate(cases, 1):
         # One slice keeps memory bounded and exercises the actual readers and cache.
         volume = load_volume(case, central=1)
+        if cfg.inference.enabled and (case.split == "val" or cfg.debug.train_eval.enabled):
+            from ..inference.ip001 import validate_scan
+
+            validate_scan(volume.metadata["shape_shw"], cfg.degradation.sampling())
         height, width = volume.images.shape[-2:]
         grid = f"{case.split} #{index} ({height} x {width})"
         patch = cfg.preprocessing.patch_size if case.split == "train" else None
@@ -105,8 +114,9 @@ def check_training(cfg: ExperimentConfig, cases: list[Case]) -> None:
     op = cfg.degradation.sampling()
     init = Path(cfg.model.init_checkpoint) if cfg.model.init_checkpoint else None
     train, val, model, rng, info = prepare_training(
-        cases, op, cfg.model.spec(), train_cfg, cfg.runtime.device, init
+        cases, op, cfg.model.spec(), train_cfg, cfg.runtime.device, init, inference=cfg.inference
     )
+    policy = build_policy(cfg.inference, cfg.runtime.device)
     state = TrainingState.create(
         model, rng, info, cfg.optimization(), cfg.checkpoint.policy(), train, val
     )
@@ -136,6 +146,14 @@ def check_training(cfg: ExperimentConfig, cases: list[Case]) -> None:
         grads = [p.grad for p in model.parameters() if p.grad is not None]
         if not grads or not all(torch.isfinite(g).all() for g in grads):
             raise ValueError("Missing or non-finite preflight gradients")
+    if policy is not None:
+        # One full scan also exercises the frozen head and the slice transitions.
+        volume = load_volume(val[0], central=None)
+        if volume.kspace is None:
+            raise ValueError("IP-001 inference requires real k-space evaluation data")
+        predict(
+            model, volume.observe(op), op, volume.spacing, train_cfg.batch_size, policy=policy
+        )
     print(
         f"Check passed. train={len(train)}, val={len(val)}, parameters={info['parameters']}, "
         f"device={cfg.runtime.device}, precision={cfg.runtime.precision()}, "

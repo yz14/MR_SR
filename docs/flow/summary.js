@@ -136,6 +136,8 @@ const FlowSummary = (() => {
         ...(snapshotChanged || resumeChanged ? [['兼容性',snapshotChanged ?
           '当前演示结构与原配置不同，未验证权重兼容性。' : '续训设置存在差异，请重新预检快照兼容性。']] : []),
         ['训练轮次',start + ' · 总计 ' + v.epochs + ' 轮'],
+        ...(m.inference?.length ? [['原配置整例推理',m.inference.join(' · ')],
+          ['适用范围','真实 K 空间 · 18 层 · 256 × 256 · 仅评估与推理']] : []),
         ['选模指标','验证集患者平均前景 NRMSE 最低'],
         ['保存策略',m.group ? 'best.pt ' + yes(m.best) + ' · last.pt ' + yes(m.last) +
           (m.interval ? ' · 每 ' + m.interval + ' 轮存档' : '') : '未随链接传递'],
